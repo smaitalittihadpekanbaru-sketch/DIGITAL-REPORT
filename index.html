@@ -714,7 +714,7 @@ var RaporCore = (function () {
   var DEFAULT_CONFIG = {
     tahun_ajaran: '2026/2027',
     semester: 'Ganjil',
-    kktp: { X: 80, XI: 83, XII: 85 },
+    kktp: { X: 75, XI: 78, XII: 80 },   // KKM sekolah (KKTP) per jenjang
     solo: {
       X: { uni: 60, multi: 80, rel: 86, abs: 93 },
       XI: { uni: 65, multi: 83, rel: 88, abs: 94 },
@@ -735,6 +735,12 @@ var RaporCore = (function () {
     // Rentang deskripsi (pola Capaian): daftar {min, kata} dari nilai tertinggi; kata dipakai di "Mencapai kompetensi yang <kata> dalam …".
     // Kosong = dibentuk dari deskripsi_batas (≥95 sangat baik · 84–94 baik · ≤83 cukup). Diatur Waka/Admin di Pengaturan.
     deskripsi_rentang: [],
+    // Rentang predikat deskripsi PER JENJANG (dipakai lebih dulu daripada deskripsi_rentang). Kata ditulis kecil karena masuk ke tengah kalimat.
+    deskripsi_rentang_jenjang: {
+      X: [{ min: 91, kata: 'sangat baik' }, { min: 81, kata: 'baik' }, { min: 0, kata: 'cukup baik' }],
+      XI: [{ min: 92, kata: 'sangat baik' }, { min: 84, kata: 'baik' }, { min: 0, kata: 'cukup baik' }],
+      XII: [{ min: 94, kata: 'sangat baik' }, { min: 86, kata: 'baik' }, { min: 0, kata: 'cukup baik' }]
+    },
     // Jumlah unit UH/NH bawaan untuk leger baru (guru dapat menambah/mengurangi per kelas, 1–8)
     jumlah_unit_default: 4,
     // Ekstrakurikuler: daftar ekskul (diatur Waka/Admin) & kalimat deskripsi per predikat A–D
@@ -1005,8 +1011,21 @@ var RaporCore = (function () {
   }
   var DESK_AWAL = 'Mencapai kompetensi yang ';
   /* Rentang deskripsi siap pakai: [{min, kata}] urut dari min tertinggi; tingkat terakhir selalu min 0 */
-  function rentangDeskripsi(cfg) {
+  function bacaRentang_(src) {
+    var out = [];
+    if (Object.prototype.toString.call(src) === '[object Array]') src.forEach(function (x) { var m = toNum(x && x.min), k = str(x && x.kata).replace(/\s+/g, ' '); if (m !== null && k) out.push({ min: Math.max(0, Math.min(100, m)), kata: k }); });
+    return out;
+  }
+  /* jenjang (X/XI/XII) opsional: bila diisi, rentang per jenjang dipakai lebih dulu */
+  function rentangDeskripsi(cfg, jenjang) {
     var src = cfg && cfg.deskripsi_rentang, out = [];
+    if (jenjang && ['X', 'XI', 'XII'].indexOf(jenjang) >= 0) {
+      var pj = cfg && cfg.deskripsi_rentang_jenjang;
+      if (pj && pj[jenjang] !== undefined) out = bacaRentang_(pj[jenjang]);
+      else if (!cfg || (!bacaRentang_(cfg.deskripsi_rentang).length && !cfg.deskripsi_batas)) out = bacaRentang_(DEFAULT_CONFIG.deskripsi_rentang_jenjang[jenjang]);
+      if (out.length >= 2) { out.sort(function (a, b) { return b.min - a.min; }); out[out.length - 1].min = 0; return out; }
+      out = [];
+    }
     if (Object.prototype.toString.call(src) === '[object Array]') src.forEach(function (x) { var m = toNum(x && x.min), k = str(x && x.kata).replace(/\s+/g, ' '); if (m !== null && k) out.push({ min: Math.max(0, Math.min(100, m)), kata: k }); });
     if (!out.length) {
       var b = (cfg && cfg.deskripsi_batas) || DEFAULT_CONFIG.deskripsi_batas;
@@ -1017,19 +1036,19 @@ var RaporCore = (function () {
     out[out.length - 1].min = 0;
     return out;
   }
-  function tingkatCapaian(na, cfg) {
-    var r = rentangDeskripsi(cfg); na = toNum(na);
+  function tingkatCapaian(na, cfg, jenjang) {
+    var r = rentangDeskripsi(cfg, jenjang); na = toNum(na);
     for (var i = 0; i < r.length; i++) if (na >= r[i].min) return r[i].kata;
     return r[r.length - 1].kata;
   }
   // =IF(Q>=95,"sangat baik",IF(Q<=83,"cukup","baik")) → "Mencapai kompetensi yang … dalam [Capaian Pembelajaran]"
-  function deskripsiCapaian(na, cp, cfg) {
+  function deskripsiCapaian(na, cp, cfg, jenjang) {
     if (na === null || na === undefined || na === '' || !str(cp)) return '';
-    return DESK_AWAL + tingkatCapaian(toNum(na), cfg) + ' dalam ' + str(cp);
+    return DESK_AWAL + tingkatCapaian(toNum(na), cfg, jenjang) + ' dalam ' + str(cp);
   }
   function polaDeskripsi(cfg) { return cfg && cfg.pola_deskripsi === 'solo' ? 'solo' : 'capaian'; }
-  function maxDeskripsiLen(judul, cfg) {
-    if (polaDeskripsi(cfg) === 'capaian') { var kt = 0; rentangDeskripsi(cfg).forEach(function (x) { if (x.kata.length > kt) kt = x.kata.length; }); return (DESK_AWAL + ' dalam ').length + kt + str(judul).length; }
+  function maxDeskripsiLen(judul, cfg, jenjang) {
+    if (polaDeskripsi(cfg) === 'capaian') { var kt = 0; rentangDeskripsi(cfg, jenjang).forEach(function (x) { if (x.kata.length > kt) kt = x.kata.length; }); return (DESK_AWAL + ' dalam ').length + kt + str(judul).length; }
     var mx = 0;
     LEVELS.forEach(function (l) { var n = deskripsiFor(l, judul, cfg).length; if (n > mx) mx = n; });
     return mx;
@@ -1131,7 +1150,7 @@ var RaporCore = (function () {
       level_solo: lvl,
       predikat_kktp: lvl ? PREDIKAT[lvl] : '',
       capaian_pembelajaran: cpOwn,
-      deskripsi_otomatis: polaDeskripsi(cfg) === 'solo' ? deskripsiFor(lvl, cpEff, cfg) : deskripsiCapaian(na, cpEff, cfg),
+      deskripsi_otomatis: polaDeskripsi(cfg) === 'solo' ? deskripsiFor(lvl, cpEff, cfg) : deskripsiCapaian(na, cpEff, cfg, ctx.jenjang),
       blocked: /Diblokir/.test(status),
       sumber_na: sumber,
       kurang: kurang
@@ -1695,6 +1714,50 @@ var RaporCore = (function () {
       upsert('Leger_Nilai_Mapel', out);
       return out.length;
     }
+    /* hitung ulang keterangan (tuntas, predikat, deskripsi) pada leger Submitted/Unlock Diminta.
+     * Angka nilai akhir tidak berubah karena komponen & bobot sama; rapor Approved tidak disentuh. */
+    function perbaruiLabelFinal_() {
+      var plots = periodPlots().filter(function (pl) { return (pl.status_kunci === 'Submitted' || pl.status_kunci === 'Unlock Diminta') && kelasStatus(pl.kelas) !== 'Approved'; });
+      var lama = {}; T('Leger_Nilai_Mapel').forEach(function (r) { lama[r.nilai_id] = r; });
+      var out = [];
+      plots.forEach(function (pl) {
+        buildLegerRows(pl).rows.forEach(function (r) {
+          if (!r.exists) return;
+          var rec = nilaiRecord(pl, r), old = lama[rec.nilai_id];
+          if (old && str(old.nilai_akhir) !== '' && str(rec.nilai_akhir) !== str(old.nilai_akhir)) return;   // pengaman: angka tidak boleh berubah
+          out.push(rec);
+        });
+      });
+      upsert('Leger_Nilai_Mapel', out);
+      return out.length;
+    }
+    /* Kebijakan penilaian TP 2026/2027 (dijalankan sekali): KKM X 75 · XI 78 · XII 80 dan rentang predikat per jenjang */
+    var KEBIJAKAN_NILAI_ = 'kkm-75-78-80+rentang-jenjang';
+    function terapkanKebijakanNilai_() {
+      var c0 = cfg(); if (c0.kebijakan_nilai === KEBIJAKAN_NILAI_) return null;
+      return locked(function () {
+        var c = cfg(); if (c.kebijakan_nilai === KEBIJAKAN_NILAI_) return null;
+        c.kktp = clone(DEFAULT_CONFIG.kktp);
+        ['X', 'XI', 'XII'].forEach(function (j) {
+          var s = c.solo[j] || DEFAULT_CONFIG.solo[j]; var k = c.kktp[j];
+          var b = { uni: toNum(s.uni), multi: k, rel: toNum(s.rel), abs: toNum(s.abs) };
+          if (!(b.uni > 0 && b.uni < k)) b.uni = Math.max(1, k - 15);
+          if (!(b.rel > k)) b.rel = Math.min(98, k + 6);
+          if (!(b.abs > b.rel && b.abs <= 100)) b.abs = Math.min(100, b.rel + 6);
+          c.solo[j] = b;
+        });
+        c.deskripsi_rentang_jenjang = clone(DEFAULT_CONFIG.deskripsi_rentang_jenjang);
+        c.kebijakan_nilai = KEBIJAKAN_NILAI_;
+        saveCfg(c);
+        var mUpd = T('Master_Mapel_KKTP').filter(function (m) { return toNum(m.kktp_x) !== c.kktp.X || toNum(m.kktp_xi) !== c.kktp.XI || toNum(m.kktp_xii) !== c.kktp.XII; })
+          .map(function (m) { var r = clone(m); r.kktp_x = c.kktp.X; r.kktp_xi = c.kktp.XI; r.kktp_xii = c.kktp.XII; return r; });
+        upsert('Master_Mapel_KKTP', mUpd);
+        syncSiswaKktp();
+        var n = recomputeNilaiPeriode() + perbaruiLabelFinal_();
+        logAudit({ user_id: 'SISTEM', email_belajar_id: 'sistem', nama_lengkap: 'Sistem' }, 'KEBIJAKAN_NILAI', 'Konfigurasi', 'KKM X 75 · XI 78 · XII 80; rentang predikat per jenjang; ' + n + ' baris nilai diperbarui');
+        return n;
+      });
+    }
     function nilaiRecord0(plot, r) {
       return {
         nilai_id: r.nilai_id, plot_id: plot.plot_id, kelas: plot.kelas, mapel_id: plot.mapel_id, nisn: r.nisn, nama_siswa: r.nama_siswa,
@@ -1749,6 +1812,7 @@ var RaporCore = (function () {
       try { seedAkunBawaan(); } catch (e) { /* tetap layani ping */ }
       try { seedDataAwal(); } catch (e) { /* tetap layani ping */ }
       try { seedIdentitasAwal(); } catch (e) { /* tetap layani ping */ }
+      try { terapkanKebijakanNilai_(); } catch (e) { /* tetap layani ping */ }
       var c = cfg();
       var walasTaken = {};
       T('Data_Walas').forEach(function (w) { if (str(w.user_id) && userById(w.user_id)) walasTaken[w.kelas] = true; });
@@ -2311,6 +2375,24 @@ var RaporCore = (function () {
         return { saved: out.length, recomputed: n };
       });
     };
+    /* validasi rentang predikat deskripsi: ≥ 2 tingkat, kata unik, nilai minimal 0–100 berbeda; tingkat terbawah = 0 */
+    function validRentang_(list, label) {
+      var rr = [], kata = {}; label = label ? label + ': ' : '';
+      (list || []).forEach(function (x) {
+        var m = toNum(x && x.min), k = str(x && x.kata).replace(/\s+/g, ' ');
+        if (!k && m === null) return;
+        if (!k) fail(label + 'kata predikat tidak boleh kosong.');
+        if (k.length > 40) fail(label + 'kata predikat "' + k + '" terlalu panjang (maks. 40 karakter).');
+        if (m === null || m < 0 || m > 100) fail(label + 'nilai minimal untuk "' + k + '" harus 0–100.');
+        if (kata[k.toLowerCase()]) fail(label + 'kata predikat "' + k + '" dipakai lebih dari sekali.');
+        kata[k.toLowerCase()] = 1; rr.push({ min: m, kata: k });
+      });
+      if (rr.length < 2) fail(label + 'rentang deskripsi minimal 2 tingkat.');
+      rr.sort(function (a, b) { return b.min - a.min; });
+      for (var i = 1; i < rr.length - 1; i++) if (rr[i].min === rr[i - 1].min) fail(label + 'dua tingkat memiliki nilai minimal sama (' + rr[i].min + ').');
+      rr[rr.length - 1].min = 0;
+      return rr;
+    }
     A.saveConfig = function (p) {
       var u = auth(p); requireRole(u, [ROLE.WAKA]);
       return locked(function () {
@@ -2341,6 +2423,11 @@ var RaporCore = (function () {
           var sb = toNum(n.deskripsi_batas.sangat_baik), ck = toNum(n.deskripsi_batas.cukup);
           if (sb === null || ck === null || !(ck >= 0 && ck < sb && sb <= 100)) fail('Batas deskripsi tidak valid. Wajib: 0 ≤ batas "cukup" < batas "sangat baik" ≤ 100.');
           c.deskripsi_batas = { sangat_baik: sb, cukup: ck };
+        }
+        if (n.deskripsi_rentang_jenjang) {
+          var rj = clone(c.deskripsi_rentang_jenjang || {});
+          ['X', 'XI', 'XII'].forEach(function (j) { if (n.deskripsi_rentang_jenjang[j] !== undefined) rj[j] = validRentang_(n.deskripsi_rentang_jenjang[j], 'Kelas ' + j); });
+          c.deskripsi_rentang_jenjang = rj;
         }
         if (n.deskripsi_rentang !== undefined) {
           var rr = [], kata = {};
@@ -2376,7 +2463,10 @@ var RaporCore = (function () {
         if (n.paket) c.paket = n.paket;
         saveCfg(c);
         // hitung ulang hanya bila parameter penilaian berubah (identitas sekolah/paket tidak memicu hitung ulang → lebih cepat)
-        var perlu = ['kktp', 'solo', 'max_karakter_komen', 'batas_turun', 'metode_nilai', 'pola_deskripsi', 'bobot_komponen', 'deskripsi_batas', 'deskripsi_rentang', 'jumlah_unit_default', 'templates'].some(function (k) { return n[k] !== undefined; });
+        var perlu = ['kktp', 'solo', 'max_karakter_komen', 'batas_turun', 'metode_nilai', 'pola_deskripsi', 'bobot_komponen', 'deskripsi_batas', 'deskripsi_rentang', 'deskripsi_rentang_jenjang', 'jumlah_unit_default', 'templates'].some(function (k) { return n[k] !== undefined; });
+        // KKM & rentang predikat hanya mengubah keterangan (Tuntas/Belum Tuntas, predikat, deskripsi), bukan angka nilai →
+        // diterapkan juga ke leger yang sudah difinalisasi (kecuali rapor yang sudah disahkan Kepala Sekolah)
+        var berubahLabel = n.kktp !== undefined || n.deskripsi_rentang_jenjang !== undefined || n.deskripsi_rentang !== undefined || n.deskripsi_batas !== undefined;
         var nr = 0;
         if (perlu) {
           // sinkron KKTP ke master mapel & siswa
@@ -2385,6 +2475,7 @@ var RaporCore = (function () {
           upsert('Master_Mapel_KKTP', mUpd);
           syncSiswaKktp();
           nr = recomputeNilaiPeriode();
+          if (berubahLabel) nr += perbaruiLabelFinal_();
         }
         logAudit(u, 'UBAH_PENGATURAN', 'Konfigurasi', { kktp: c.kktp, solo: c.solo, max_karakter_komen: c.max_karakter_komen, batas_turun: c.batas_turun, metode_nilai: c.metode_nilai, bobot_komponen: c.bobot_komponen, pola_deskripsi: c.pola_deskripsi, deskripsi_batas: c.deskripsi_batas, recomputed: nr });
         return { config: c, recomputed: nr };
@@ -2472,12 +2563,16 @@ var RaporCore = (function () {
       return { kelas: res, tanpa_pilihan: noPil, period: period() };
     };
     A.getKontrolKunci = function (p) {
-      var u = auth(p); requireRole(u, [ROLE.WAKA]);
+      var u = auth(p); if (!isWakaLike(u)) fail('Akses ditolak.');
       var users = T('Users_Roles');
       var plotReq = users.filter(function (x) { return str(x.plotting_fixed) === 'REVISI_DIAJUKAN'; }).map(function (x) { return { user_id: x.user_id, nama: x.nama_lengkap, email: x.email_belajar_id, alasan: str(x.catatan_revisi), jumlah_plot: periodPlots().filter(function (pl) { return pl.guru_id === x.user_id; }).length }; });
       var plots = periodPlots();
       var remReq = plots.filter(function (pl) { return pl.status_kunci === 'Unlock Diminta'; }).map(function (pl) { return { plot_id: pl.plot_id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, alasan: str(pl.catatan_kunci) }; });
-      var submitted = plots.filter(function (pl) { return pl.status_kunci === 'Submitted'; }).map(function (pl) { return { plot_id: pl.plot_id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru }; });
+      var submitted = plots.filter(function (pl) { return pl.status_kunci === 'Submitted' && kelasStatus(pl.kelas) !== 'Approved'; }).sort(function (a, b) { return kelasCompare(a.kelas, b.kelas) || plotNama(a).localeCompare(plotNama(b), 'id'); }).map(function (pl) { var pr = plotProgress(pl); return { plot_id: pl.plot_id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, total: pr.total, belum_tuntas: pr.belum_tuntas }; });
+      var draft = plots.filter(function (pl) { var st = pl.status_kunci || 'Draft'; return st === 'Draft' || st === 'Remedial'; }).sort(function (a, b) { return kelasCompare(a.kelas, b.kelas) || plotNama(a).localeCompare(plotNama(b), 'id'); }).map(function (pl) {
+        var pr = plotProgress(pl);
+        return { plot_id: pl.plot_id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, status: pl.status_kunci || 'Draft', total: pr.total, filled: pr.filled, belum_tuntas: pr.belum_tuntas, blocked: pr.blocked, siap: pr.total > 0 && pr.filled === pr.total && !pr.blocked };
+      });
       var plotIds = {}; plots.forEach(function (pl) { plotIds[pl.plot_id] = pl; });
       var blocked = [], overrides = [];
       T('Leger_Nilai_Mapel').forEach(function (r) {
@@ -2486,7 +2581,7 @@ var RaporCore = (function () {
         if (/Diblokir/.test(r.status_tren)) blocked.push(item);
         else if (str(r.override_by)) overrides.push(item);
       });
-      return { plotting: plotReq, remedial: remReq, submitted: submitted, blocked: blocked, overrides: overrides };
+      return { plotting: plotReq, remedial: remReq, submitted: submitted, draft: draft, blocked: blocked, overrides: overrides, kktp: cfg().kktp };
     };
     A.unlockPlotting = function (p) {
       var u = auth(p); requireRole(u, [ROLE.WAKA]);
@@ -2507,7 +2602,7 @@ var RaporCore = (function () {
       return { ok: true };
     };
     A.unlockRemedial = function (p) {
-      var u = auth(p); requireRole(u, [ROLE.WAKA]);
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat membuka finalisasi.');
       return locked(function () {
         var pl = plotById(p.plot_id); if (!pl) fail('Leger mapel tidak ditemukan.');
         if (pl.status_kunci === 'Approved' || kelasStatus(pl.kelas) === 'Approved') fail('Rapor kelas ' + pl.kelas + ' sudah disahkan Kepala Sekolah — kunci permanen.');
@@ -2768,7 +2863,7 @@ var RaporCore = (function () {
       return {
         plot: { plot_id: pl.plot_id, guru_id: pl.guru_id, mapel_id: pl.mapel_id, nama_mapel: plotNama(pl), kelas: pl.kelas, judul_ajar: str(pl.judul_ajar), status_kunci: pl.status_kunci || 'Draft', is_fixed: isTrue(pl.is_fixed), nama_guru: pl.nama_guru, tahun_ajaran: pl.tahun_ajaran, semester: pl.semester, catatan_kunci: str(pl.catatan_kunci) },
         jenjang: b.ctx.jenjang, kktp: b.ctx.kktp, solo: c.solo[b.ctx.jenjang], bobot: { formatif: b.ctx.bf, sumatif: b.ctx.bs },
-        metode: c.metode_nilai === 'fs' ? 'fs' : 'komponen', bobot_komponen: bobotKomponen(c), pola_deskripsi: polaDeskripsi(c), deskripsi_batas: c.deskripsi_batas, deskripsi_rentang: rentangDeskripsi(c),
+        metode: c.metode_nilai === 'fs' ? 'fs' : 'komponen', bobot_komponen: bobotKomponen(c), pola_deskripsi: polaDeskripsi(c), deskripsi_batas: c.deskripsi_batas, deskripsi_rentang: rentangDeskripsi(c, b.ctx.jenjang),
         jumlah_unit: b.ctx.unit, unit_max: UNIT_MAX, unit_tersimpan: str(pl.jumlah_unit) !== '',
         walas: (function () { var w = walasOfKelas(pl.kelas); return w ? w.nama_walas : ''; })(), sekolah: c.sekolah.nama,
         maxChar: b.ctx.maxChar, templates: c.templates, sem: b.ctx.sem, batas_turun: c.batas_turun,
@@ -2792,7 +2887,7 @@ var RaporCore = (function () {
         var judul = p.judul_ajar === undefined ? str(pl.judul_ajar) : str(p.judul_ajar).replace(/\s+/g, ' ');
         var ctx = legerContext(pl);
         var lblJ = polaDeskripsi(ctx.cfg) === 'capaian' ? 'Capaian Pembelajaran' : 'Judul Ajar';
-        if (judul && maxDeskripsiLen(judul, ctx.cfg) > ctx.maxChar) fail(lblJ + ' terlalu panjang: deskripsi terpanjang menjadi ' + maxDeskripsiLen(judul, ctx.cfg) + ' karakter (maks. ' + ctx.maxChar + '). Persingkat ' + lblJ + '.');
+        if (judul && maxDeskripsiLen(judul, ctx.cfg, ctx.jenjang) > ctx.maxChar) fail(lblJ + ' terlalu panjang: deskripsi terpanjang menjadi ' + maxDeskripsiLen(judul, ctx.cfg, ctx.jenjang) + ' karakter (maks. ' + ctx.maxChar + '). Persingkat ' + lblJ + '.');
         var input = {};
         var namaKomp = {}; KOMPONEN.forEach(function (x) { namaKomp[x.k] = x.l; });
         (p.rows || []).forEach(function (r) {
@@ -2807,7 +2902,7 @@ var RaporCore = (function () {
           var cp = r.cp === undefined ? undefined : str(r.cp).replace(/\s+/g, ' ');
           if (cp && judul && cp === judul) cp = ''; // sama dengan CP kelas → ikut CP kelas (otomatis berubah bila CP kelas diubah)
           if (p.samakan_cp) cp = '';
-          if (cp && maxDeskripsiLen(cp, ctx.cfg) > ctx.maxChar) fail('Capaian Pembelajaran untuk NISN ' + nisn + ' terlalu panjang (deskripsi ' + maxDeskripsiLen(cp, ctx.cfg) + '/' + ctx.maxChar + ' karakter).');
+          if (cp && maxDeskripsiLen(cp, ctx.cfg, ctx.jenjang) > ctx.maxChar) fail('Capaian Pembelajaran untuk NISN ' + nisn + ' terlalu panjang (deskripsi ' + maxDeskripsiLen(cp, ctx.cfg, ctx.jenjang) + '/' + ctx.maxChar + ' karakter).');
           input[nisn] = { komp: komp, cp: cp, formatif: toNum(r.formatif), sumatif: toNum(r.sumatif), alasan: r.alasan, peserta: r.peserta };
         });
         /* "Samakan CP": seluruh siswa (termasuk yang tidak dikirim) memakai CP kelas */
@@ -2839,7 +2934,7 @@ var RaporCore = (function () {
           if (!isTrue(pl.is_fixed)) { lewat.push(pl.kelas + ': plotting sedang direvisi'); return; }
           if (st !== 'Draft' && st !== 'Remedial') { lewat.push(pl.kelas + ': leger ' + st + ' (terkunci)'); return; }
           var ctx = legerContext(pl);
-          if (maxDeskripsiLen(cpBaru, ctx.cfg) > ctx.maxChar) fail('Capaian Pembelajaran terlalu panjang: deskripsi terpanjang menjadi ' + maxDeskripsiLen(cpBaru, ctx.cfg) + ' karakter (maks. ' + ctx.maxChar + '). Persingkat CP.');
+          if (maxDeskripsiLen(cpBaru, ctx.cfg, ctx.jenjang) > ctx.maxChar) fail('Capaian Pembelajaran terlalu panjang: deskripsi terpanjang menjadi ' + maxDeskripsiLen(cpBaru, ctx.cfg, ctx.jenjang) + ' karakter (maks. ' + ctx.maxChar + '). Persingkat CP.');
           var x = clone(pl); x.judul_ajar = cpBaru; x.updated_at = now(); plotOut.push(x);
           var input = {}; var ada = nilaiRowsOfPlot(pl.plot_id);
           Object.keys(ada).forEach(function (n) { if (timpa || str(ada[n].capaian_pembelajaran) === str(pl.judul_ajar)) input[n] = { cp: '' }; });
@@ -2888,7 +2983,14 @@ var RaporCore = (function () {
     A.submitNilai = function (p) {
       var u = auth(p);
       return locked(function () {
-        var pl = plotForUser(u, p.plot_id, true);
+        var pl = isWakaLike(u) ? plotById(p.plot_id) : plotForUser(u, p.plot_id, true);
+        if (!pl) fail('Leger mapel tidak ditemukan.');
+        var x = finalisasiPlot_(u, pl);
+        return legerPayload(x, buildLegerRows(x));
+      });
+    };
+    /* Finalisasi satu leger. Siswa BELUM TUNTAS (< KKM) TIDAK menghalangi finalisasi — tercatat sebagai informasi. */
+    function finalisasiPlot_(u, pl) {
         var st = pl.status_kunci || 'Draft';
         if (st !== 'Draft' && st !== 'Remedial') fail('Leger sudah berstatus ' + st + '.');
         var b = buildLegerRows(pl); var issues = [];
@@ -2904,10 +3006,36 @@ var RaporCore = (function () {
         if (blk.length) issues.push(blk.length + ' siswa ditandai "Turun ≥ ' + ((toNum(cfg().batas_turun) || 2) + 1) + ' Poin - Diblokir": ' + blk.slice(0, 5).map(function (r) { return r.nama_siswa; }).join(', ') + (blk.length > 5 ? ', …' : '') + '. Perbaiki nilai atau minta Override Waka Kurikulum.');
         if (issues.length) fail('Finalisasi ditolak:\n• ' + issues.join('\n• '));
         upsert('Leger_Nilai_Mapel', b.rows.map(function (r) { return nilaiRecord(pl, r); }));
+        var bt = akt.filter(function (r) { return r.status_tuntas === 'Belum Tuntas'; }).length;
         var x = clone(pl); x.status_kunci = 'Submitted'; x.submitted_at = now(); x.updated_at = now(); x.catatan_kunci = ''; upsert('Plotting_Mengajar_Fixed', [x]);
-        logAudit(u, 'FINALISASI_NILAI', pl.plot_id, pl.nama_mapel + ' ' + pl.kelas + ' (' + b.rows.length + ' siswa) → Submitted');
-        return legerPayload(x, buildLegerRows(x));
+        logAudit(u, pl.guru_id === u.user_id ? 'FINALISASI_NILAI' : 'FINALISASI_NILAI_WAKA', pl.plot_id, plotNama(pl) + ' ' + pl.kelas + ' (' + b.rows.length + ' siswa' + (bt ? ', ' + bt + ' belum tuntas' : '') + ') → Submitted' + (pl.guru_id === u.user_id ? '' : ' oleh ' + u.nama_lengkap));
+        return x;
+    }
+    /* Waka/Admin: finalisasi banyak leger sekaligus. Leger yang belum memenuhi syarat dilewati beserta alasannya. */
+    A.finalisasiMassal = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat memfinalisasi leger guru.');
+      var ids = listOf(p.plot_ids || p.plot_id); if (!ids.length) fail('Pilih leger yang akan difinalisasi.');
+      return locked(function () {
+        var ok = [], gagal = [];
+        ids.forEach(function (id) {
+          var pl = plotById(id); if (!pl) { gagal.push({ plot_id: id, alasan: 'Leger tidak ditemukan.' }); return; }
+          try { finalisasiPlot_(u, pl); ok.push({ plot_id: id, mapel: plotNama(pl), kelas: pl.kelas }); }
+          catch (e) { gagal.push({ plot_id: id, mapel: plotNama(pl), kelas: pl.kelas, alasan: String(e && e.message || e).replace(/^Finalisasi ditolak:\s*/, '') }); }
+        });
+        return { ok: ok, gagal: gagal };
       });
+    };
+    /* Waka/Admin: buka finalisasi (Submitted / Unlock Diminta → Remedial) satu atau banyak leger sekaligus */
+    A.bukaFinalisasi = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat membuka finalisasi.');
+      var ids = listOf(p.plot_ids || p.plot_id); if (!ids.length) fail('Pilih leger yang akan dibuka.');
+      var ok = [], gagal = [];
+      ids.forEach(function (id) {
+        var pl = plotById(id);
+        try { A.unlockRemedial({ token: p.token, plot_id: id }); ok.push({ plot_id: id, mapel: pl ? plotNama(pl) : id, kelas: pl ? pl.kelas : '' }); }
+        catch (e) { gagal.push({ plot_id: id, mapel: pl ? plotNama(pl) : id, kelas: pl ? pl.kelas : '', alasan: String(e && e.message || e) }); }
+      });
+      return { ok: ok, gagal: gagal };
     };
     A.requestUnlockRemedial = function (p) {
       var u = auth(p);
@@ -4690,7 +4818,7 @@ var XL = (function () {
         ['Nilai Tertinggi', 'IF(COUNT(' + rI + ')=0,"",MAX(' + rI + '))', nas.length ? Math.max.apply(null, nas) : ''],
         ['Nilai Terendah', 'IF(COUNT(' + rI + ')=0,"",MIN(' + rI + '))', nas.length ? Math.min.apply(null, nas) : ''],
         ['Jumlah Tuntas', 'COUNTIF(' + rK + ',"Tuntas")', tun],
-        ['Jumlah Belum Tuntas (Wajib Remedial)', 'COUNTIF(' + rK + ',"Belum Tuntas")', bel],
+        ['Jumlah Belum Tuntas (< KKM)', 'COUNTIF(' + rK + ',"Belum Tuntas")', bel],
         ['Persentase Ketuntasan (%)', 'IF(COUNT(' + rI + ')=0,"",ROUND(COUNTIF(' + rK + ',"Tuntas")/COUNT(' + rI + ')*100,2))', nas.length ? U.round(tun / nas.length * 100, 2) : '']
       ];
       RaporCore.LEVELS.forEach(function (lv) { stats.push(['Jumlah Level ' + lv, 'COUNTIF(' + rL + ',' + xs(lv) + ')', rows.filter(function (x) { return x.level_solo === lv; }).length]); });
@@ -4825,7 +4953,7 @@ var XL = (function () {
         ['Nilai Tertinggi', 'IF(COUNT(' + rQ + ')=0,"",MAX(' + rQ + '))', nas.length ? Math.max.apply(null, nas) : ''],
         ['Nilai Terendah', 'IF(COUNT(' + rQ + ')=0,"",MIN(' + rQ + '))', nas.length ? Math.min.apply(null, nas) : ''],
         ['Jumlah Tuntas', 'COUNTIF(' + rY + ',"Tuntas")', tun],
-        ['Jumlah Belum Tuntas (Wajib Remedial)', 'COUNTIF(' + rY + ',"Belum Tuntas")', bel],
+        ['Jumlah Belum Tuntas (< KKM)', 'COUNTIF(' + rY + ',"Belum Tuntas")', bel],
         ['Persentase Ketuntasan (%)', 'IF(COUNT(' + rQ + ')=0,"",ROUND(COUNTIF(' + rY + ',"Tuntas")/COUNT(' + rQ + ')*100,2))', nas.length ? U.round(tun / nas.length * 100, 2) : '']
       ];
       RaporCore.LEVELS.forEach(function (lv) { stats.push(['Jumlah Level ' + lv, 'COUNTIF(' + rZ + ',' + xs(lv) + ')', rows.filter(function (x) { return x.level_solo === lv; }).length]); });
@@ -6592,15 +6720,17 @@ function simpanNilai(lanjut, ekstra) {
   });
 }
 function finalisasiNilai() {
-  konfirmasi('Finalisasi leger ' + S.lg.plot.nama_mapel + ' ' + S.lg.plot.kelas + '?', 'Nilai akan <b>dikunci (Submitted)</b> dan langsung terbaca di Leger Wali Kelas. Perubahan setelah ini harus melalui <b>Unlock Remedial</b> oleh Waka Kurikulum.', 'Ya, Finalisasi', 'emas').then(function (ok) {
+  var bt = (S.lg.rows || []).filter(function (r) { return r.status_peserta !== 'Non-Peserta' && r.status_tuntas === 'Belum Tuntas'; }).length;
+  var infoBt = bt ? '<div class="note mt-2" style="font-size:12.5px"><b>' + bt + ' siswa belum tuntas</b> (nilai di bawah KKM ' + esc(S.lg.kktp) + '). Leger <b>tetap dapat difinalisasi</b>; nilai siswa tersebut tercatat "Belum Tuntas". Bila ada remedial nanti, minta Waka Kurikulum membuka finalisasi.</div>' : '';
+  konfirmasi('Finalisasi leger ' + S.lg.plot.nama_mapel + ' ' + S.lg.plot.kelas + '?', 'Nilai akan <b>dikunci (Submitted)</b> dan langsung terbaca di Leger Wali Kelas. Perubahan setelah ini melalui <b>Buka Finalisasi</b> oleh Waka Kurikulum.' + infoBt, 'Ya, Finalisasi', 'emas').then(function (ok) {
     if (!ok) return;
     (S.dirty ? simpanNilai(true) : Promise.resolve()).then(function () {
       return api('submitNilai', { plot_id: S.lg.plot.plot_id }, { msg: 'Mengunci leger…' });
-    }).then(function (d) { S.lg = d; setDirty(false); toast('Leger difinalisasi & terkirim ke Wali Kelas.', 'ok'); legerGambar(q('view')); }).catch(function () { });
+    }).then(function (d) { S.lg = d; setDirty(false); toast('Leger difinalisasi & terkirim ke Wali Kelas' + (bt ? ' (' + bt + ' siswa belum tuntas tercatat).' : '.'), 'ok'); legerGambar(q('view')); }).catch(function () { });
   });
 }
 function ajukanRemedial() {
-  tanyaTeks('Ajukan Unlock Remedial', 'Alasan (mis. nama siswa yang mengikuti remedial)', { textarea: true, min: 5, ok: 'Kirim ke Waka', gaya: 'warn' }).then(function (v) {
+  tanyaTeks('Ajukan Buka Finalisasi (Remedial)', 'Alasan (mis. nama siswa yang mengikuti remedial)', { textarea: true, min: 5, ok: 'Kirim ke Waka', gaya: 'warn' }).then(function (v) {
     if (!v) return;
     api('requestUnlockRemedial', { plot_id: S.lg.plot.plot_id, alasan: v }).then(function () { toast('Permintaan unlock terkirim.', 'ok'); renderView(); }).catch(function () { });
   });
@@ -7585,21 +7715,26 @@ function kartuMetodeHtml(c) {
     '<div class="mt-3"><button class="btn sea" onclick="simpanMetode()">' + ic('save') + 'Simpan metode penilaian</button></div>');
 }
 /* ---- Editor rentang nilai deskripsi (pola Capaian Pembelajaran) ---- */
+var RG_JENJANG = ['X', 'XI', 'XII'];
 function rentangEditorHtml(c) {
-  var rg = U.rentangDeskripsi(c);
-  return '<div class="eyebrow mb-1">Rentang nilai &amp; predikat deskripsi</div><div class="muted text-[12px] mb-2">Isi <b>nilai minimal</b> setiap predikat (urut dari tertinggi). Predikat terbawah otomatis mulai dari 0. Kata predikat masuk ke kalimat rapor: "Mencapai kompetensi yang <b>[predikat]</b> dalam [Capaian Pembelajaran]".</div>' +
-    '<div class="tbl-wrap tanpa-batas" style="max-width:720px"><table class="tbl" id="rg-tbl"><thead><tr><th style="width:150px">Nilai minimal (≥)</th><th>Predikat (kata di deskripsi)</th><th style="width:140px">Rentang</th><th style="width:48px"></th></tr></thead><tbody>' +
-    rg.map(rentangBaris).join('') + '</tbody></table></div>' +
-    '<div class="flex gap-2 mt-2 flex-wrap"><button class="btn ghost sm" type="button" onclick="rentangTambah()">' + ic('plus') + 'Tambah tingkat</button><button class="btn ghost sm" type="button" onclick="rentangBawaan()">' + ic('rotate-ccw') + 'Bawaan sekolah (≥95 sangat baik · 84–94 baik · ≤83 cukup)</button></div><div id="rg-prev" class="mt-2 text-[12.5px] grid gap-1"></div>';
+  var kk = c.kktp || {};
+  return '<div class="eyebrow mb-1">Rentang nilai &amp; predikat deskripsi per kelas</div><div class="muted text-[12px] mb-2">Isi <b>nilai minimal</b> setiap predikat (urut dari tertinggi). Predikat terbawah otomatis mulai dari 0. Kata predikat masuk ke kalimat rapor: "Mencapai kompetensi yang <b>[predikat]</b> dalam [Capaian Pembelajaran]" — tulis dengan huruf kecil.</div>' +
+    '<div class="grid lg:grid-cols-3 gap-3">' + RG_JENJANG.map(function (j) {
+      return '<div class="card" style="padding:12px;margin:0"><div class="flex items-center gap-2 mb-2"><b>Kelas ' + j + '</b><span class="badge b-draft">KKM ' + esc(kk[j] === undefined ? '-' : kk[j]) + '</span></div>' +
+        '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="rg-tbl-' + j + '" data-j="' + j + '"><thead><tr><th style="width:84px">Min (≥)</th><th>Predikat</th><th style="width:70px">Rentang</th><th style="width:34px"></th></tr></thead><tbody>' +
+        U.rentangDeskripsi(c, j).map(rentangBaris).join('') + '</tbody></table></div>' +
+        '<div class="flex gap-1.5 mt-2 flex-wrap"><button class="btn ghost sm" type="button" onclick="rentangTambah(\'' + j + '\')">' + ic('plus') + 'Tingkat</button><button class="btn ghost sm" type="button" onclick="rentangBawaan(\'' + j + '\')">' + ic('rotate-ccw') + 'Bawaan sekolah</button></div>' +
+        '<div id="rg-prev-' + j + '" class="mt-2 text-[12px] grid gap-1"></div></div>';
+    }).join('') + '</div>';
 }
 function rentangBaris(x) {
   return '<tr data-rg><td><input class="inp mono" data-rg-min type="number" min="0" max="100" step="1" value="' + attr(x.min) + '" oninput="rentangPreview()"></td><td><input class="inp" data-rg-kata maxlength="40" value="' + attr(x.kata) + '" oninput="rentangPreview()" placeholder="mis. sangat baik"></td><td class="mono text-[12px]" data-rg-rentang></td><td class="c"><button class="ikon-btn" type="button" title="Hapus tingkat" onclick="this.closest(\'tr\').remove();rentangPreview()">' + ic('trash-2') + '</button></td></tr>';
 }
-function rentangTambah() { var tb = document.querySelector('#rg-tbl tbody'); if (!tb) return; var tmp = document.createElement('tbody'); tmp.innerHTML = rentangBaris({ min: '', kata: '' }); tb.appendChild(tmp.firstChild); ikonRefresh(); rentangPreview(); }
-function rentangBawaan() { var tb = document.querySelector('#rg-tbl tbody'); if (!tb) return; tb.innerHTML = U.rentangDeskripsi({}).map(rentangBaris).join(''); ikonRefresh(); rentangPreview(); }
-function rentangBaca() {
+function rentangTambah(j) { var tb = document.querySelector('#rg-tbl-' + j + ' tbody'); if (!tb) return; var tmp = document.createElement('tbody'); tmp.innerHTML = rentangBaris({ min: '', kata: '' }); tb.appendChild(tmp.firstChild); ikonRefresh(); rentangPreview(); }
+function rentangBawaan(j) { var tb = document.querySelector('#rg-tbl-' + j + ' tbody'); if (!tb) return; tb.innerHTML = U.rentangDeskripsi({}, j).map(rentangBaris).join(''); ikonRefresh(); rentangPreview(); }
+function rentangBaca(j) {
   var list = [], galat = '', kata = {};
-  qa('#rg-tbl tr[data-rg]').forEach(function (tr) {
+  qa('#rg-tbl-' + j + ' tr[data-rg]').forEach(function (tr) {
     var m = U.toNum(tr.querySelector('[data-rg-min]').value), k = tr.querySelector('[data-rg-kata]').value.trim().replace(/\s+/g, ' ');
     if (m === null && !k) return;
     if (!k) galat = galat || 'Kata predikat tidak boleh kosong.';
@@ -7612,18 +7747,19 @@ function rentangBaca() {
   list.sort(function (a, b) { return b.min - a.min; });
   for (var i = 1; i < list.length; i++) if (list[i].min === list[i - 1].min && i < list.length - 1) galat = galat || 'Dua tingkat memiliki nilai minimal sama (' + list[i].min + ').';
   if (list.length) list[list.length - 1].min = 0;
-  return { list: list, galat: galat };
+  return { list: list, galat: galat ? 'Kelas ' + j + ': ' + galat : '' };
 }
-function rentangPreview() {
-  var box = q('rg-prev'); if (!box) return;
-  var rg = rentangBaca();
+function rentangPreview() { RG_JENJANG.forEach(rentangPreview1); }
+function rentangPreview1(j) {
+  var box = q('rg-prev-' + j); if (!box) return;
+  var rg = rentangBaca(j);
   var urut = rg.list.slice(0);
-  qa('#rg-tbl tr[data-rg]').forEach(function (tr) {
+  qa('#rg-tbl-' + j + ' tr[data-rg]').forEach(function (tr) {
     var m = U.toNum(tr.querySelector('[data-rg-min]').value), k = tr.querySelector('[data-rg-kata]').value.trim(), cel = tr.querySelector('[data-rg-rentang]');
     var i = -1; urut.forEach(function (x, j) { if (i < 0 && x.kata === k.replace(/\s+/g, ' ')) i = j; });
     cel.textContent = i < 0 || m === null ? '–' : (i === 0 ? m + '–100' : (i === urut.length - 1 ? '0–' + (urut[i - 1].min - 1) : urut[i].min + '–' + (urut[i - 1].min - 1)));
   });
-  box.innerHTML = rg.galat ? '<span style="color:var(--alert)">' + esc(rg.galat) + '</span>' : urut.map(function (x, i) { return '<div><span class="badge b-draft" style="min-width:110px;justify-content:center">' + (i === 0 ? '≥ ' + x.min : (i === urut.length - 1 ? '≤ ' + (urut[i - 1].min - 1) : x.min + '–' + (urut[i - 1].min - 1))) + '</span> Mencapai kompetensi yang <b>' + esc(x.kata) + '</b> dalam [Capaian Pembelajaran]</div>'; }).join('');
+  box.innerHTML = rg.galat ? '<span style="color:var(--alert)">' + esc(rg.galat) + '</span>' : urut.map(function (x, i) { return '<div><span class="badge b-draft" style="min-width:64px;justify-content:center">' + (i === 0 ? x.min + '–100' : (i === urut.length - 1 ? '< ' + urut[i - 1].min : x.min + '–' + (urut[i - 1].min - 1))) + '</span> … yang <b>' + esc(x.kata) + '</b> dalam …</div>'; }).join('');
 }
 function metodePreview() {
   var mt = (document.querySelector('input[name="mt"]:checked') || {}).value, pd = (document.querySelector('input[name="pd"]:checked') || {}).value;
@@ -7638,9 +7774,11 @@ function metodePreview() {
 function simpanMetode() {
   var o = { metode_nilai: document.querySelector('input[name="mt"]:checked').value, pola_deskripsi: document.querySelector('input[name="pd"]:checked').value };
   o.bobot_komponen = { harian: q('bk-harian').value, pts: q('bk-pts').value, pat: q('bk-pat').value, hadir: q('bk-hadir').value };
-  var rg = rentangBaca(); if (rg.galat) { toast(rg.galat, 'bad'); return; }
-  o.deskripsi_rentang = rg.list; o.jumlah_unit_default = q('cf-unit').value;
-  konfirmasi('Simpan metode penilaian?', 'Perubahan berlaku untuk seluruh guru mapel. Nilai yang masih <b>Draft/Remedial</b> dihitung ulang otomatis; leger yang sudah Submitted/Approved tidak berubah.', 'Simpan', 'sea').then(function (ok) {
+  o.deskripsi_rentang_jenjang = {}; var galatRg = '';
+  RG_JENJANG.forEach(function (j) { var rg = rentangBaca(j); if (rg.galat) galatRg = galatRg || rg.galat; o.deskripsi_rentang_jenjang[j] = rg.list; });
+  if (galatRg) { toast(galatRg, 'bad'); return; }
+  o.jumlah_unit_default = q('cf-unit').value;
+  konfirmasi('Simpan metode penilaian?', 'Perubahan berlaku untuk seluruh guru mapel. Nilai yang masih <b>Draft/Remedial</b> dihitung ulang otomatis. Perubahan <b>rentang predikat</b> juga memperbarui deskripsi leger yang sudah difinalisasi (angka nilai tidak berubah); rapor yang sudah disahkan Kepala Sekolah tidak berubah.', 'Simpan', 'sea').then(function (ok) {
     if (ok) api('saveConfig', { config: o }, { msg: 'Menyimpan…' }).then(function (r) { toast('Metode penilaian tersimpan' + (r.recomputed ? '; ' + r.recomputed + ' nilai dihitung ulang' : '') + '.', 'ok'); segarkanBoot().then(renderView); }).catch(function () { });
   });
 }
@@ -7709,14 +7847,15 @@ function gantiPeriode() {
 
 /* ---------------- Kontrol kunci ---------------- */
 VIEWS.kontrol = {
-  title: 'Kontrol Kunci & Override', nav: 'Kontrol Kunci', icon: 'lock', modes: ['waka'], kw: 'unlock remedial revisi plotting override tren diblokir',
+  title: 'Kontrol Kunci & Finalisasi', nav: 'Kontrol Kunci', icon: 'lock', modes: ['waka'], kw: 'finalisasi buka finalisasi unlock remedial revisi plotting override tren diblokir',
   render: function (el) {
     return api('getKontrolKunci', {}, { silent: true }).then(function (d) {
       S.cache.badges = S.cache.badges || {}; S.cache.badges.kontrol = d.plotting.length + d.remedial.length + d.blocked.length; renderNav();
       var tbl = function (head, rows) { return rows.length ? '<div class="tbl-wrap tanpa-batas"><table class="tbl"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' : '<div class="muted text-[13px] py-2">Tidak ada.</div>'; };
-      el.innerHTML = heroHtml({ icon: 'lock', eyebrow: 'Lock / Unlock & otorisasi', title: 'Kontrol Kunci & Override', sub: 'Semua keputusan di halaman ini tercatat di Audit Log.', gates: [{ l: 'Revisi plotting', v: d.plotting.length, cls: d.plotting.length ? 'warn' : '' }, { l: 'Unlock remedial', v: d.remedial.length, cls: d.remedial.length ? 'warn' : '' }, { l: 'Tren diblokir', v: d.blocked.length, cls: d.blocked.length ? 'warn' : '' }, { l: 'Override aktif', v: d.overrides.length }] }) +
+      el.innerHTML = heroHtml({ icon: 'lock', eyebrow: 'Lock / Unlock & otorisasi', title: 'Kontrol Kunci & Finalisasi', sub: 'Finalisasi & buka finalisasi leger guru, revisi plotting, dan override tren. Semua keputusan tercatat di Audit Log.', gates: [{ l: 'Belum final', v: (d.draft || []).length }, { l: 'Sudah final', v: (d.submitted || []).length }, { l: 'Permintaan buka', v: d.remedial.length, cls: d.remedial.length ? 'warn' : '' }, { l: 'Revisi plotting', v: d.plotting.length, cls: d.plotting.length ? 'warn' : '' }, { l: 'Tren diblokir', v: d.blocked.length, cls: d.blocked.length ? 'warn' : '' }, { l: 'Override aktif', v: d.overrides.length }] }) +
+        kkFinalHtml(d) + kkBukaHtml(d) +
         cardHtml('Permintaan revisi plotting', 'Unlock membuka matriks centang guru agar bisa di-fix-kan ulang.', tbl(['Guru', 'Alasan', 'Slot', ''], d.plotting.map(function (x) { return '<tr><td><b>' + esc(x.nama) + '</b><div class="muted text-[11px]">' + esc(x.email) + '</div></td><td>' + esc(x.alasan) + '</td><td class="mono">' + x.jumlah_plot + '</td><td style="white-space:nowrap"><button class="btn sea sm" onclick="kkAksi(\'unlockPlotting\',{user_id:\'' + x.user_id + '\'},\'Plotting dibuka\')">' + ic('lock-open') + 'Unlock</button> <button class="btn ghost sm" onclick="kkTolak(\'rejectPlottingRevision\',{user_id:\'' + x.user_id + '\'})">Tolak</button></td></tr>'; }))) +
-        cardHtml('Permintaan unlock remedial', 'Membuka leger yang sudah Submitted tanpa mengganggu mapel lain.', tbl(['Mapel', 'Kelas', 'Guru', 'Alasan', ''], d.remedial.map(function (x) { return '<tr><td><b>' + esc(x.mapel) + '</b></td><td>' + esc(x.kelas) + '</td><td>' + esc(x.guru) + '</td><td>' + esc(x.alasan) + '</td><td style="white-space:nowrap"><button class="btn sea sm" onclick="kkAksi(\'unlockRemedial\',{plot_id:\'' + x.plot_id + '\'},\'Leger dibuka untuk remedial\')">' + ic('lock-open') + 'Unlock</button> <button class="btn ghost sm" onclick="kkTolak(\'rejectRemedial\',{plot_id:\'' + x.plot_id + '\'})">Tolak</button></td></tr>'; }))) +
+        cardHtml('Permintaan buka finalisasi dari guru (remedial)', 'Membuka leger yang sudah Submitted tanpa mengganggu mapel lain.', tbl(['Mapel', 'Kelas', 'Guru', 'Alasan', ''], d.remedial.map(function (x) { return '<tr><td><b>' + esc(x.mapel) + '</b></td><td>' + esc(x.kelas) + '</td><td>' + esc(x.guru) + '</td><td>' + esc(x.alasan) + '</td><td style="white-space:nowrap"><button class="btn sea sm" onclick="kkAksi(\'unlockRemedial\',{plot_id:\'' + x.plot_id + '\'},\'Leger dibuka untuk remedial\')">' + ic('lock-open') + 'Unlock</button> <button class="btn ghost sm" onclick="kkTolak(\'rejectRemedial\',{plot_id:\'' + x.plot_id + '\'})">Tolak</button></td></tr>'; }))) +
         cardHtml('Persetujuan Kasus Khusus Tren Nilai (turun ≥ ' + ((+S.boot.config.batas_turun || 2) + 1) + ' poin)', 'Daftar siswa yang diblokir beserta alasan dari Guru Mapel. Setujui satu per satu (Approve Single) atau centang beberapa lalu Batch Override. Semua persetujuan tercatat di Audit_Log.',
           (d.blocked.length ? '<div class="flex gap-2 flex-wrap items-center mb-2"><label class="cek"><input type="checkbox" onchange="qa(\'#kk-tbl input.pick:not(:disabled)\').forEach(function(c){c.checked=this.checked}.bind(this))"> Pilih semua yang beralasan</label><span class="flex-1"></span><button class="btn warn sm" onclick="kkBatch()">' + ic('check-check') + 'Batch Override (centang massal)</button></div>' : '') +
           (d.blocked.length ? '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="kk-tbl"><thead><tr><th class="c"></th><th>Siswa</th><th>Kelas</th><th>Mapel / Guru</th><th class="c">Sem. Lalu</th><th class="c">Nilai Akhir</th><th class="c">Selisih</th><th>Alasan Kasus Khusus (Guru)</th><th></th></tr></thead><tbody>' + d.blocked.map(function (x) {
@@ -7724,10 +7863,58 @@ VIEWS.kontrol = {
             return '<tr class="row-block" data-id="' + attr(x.nilai_id) + '"><td class="c"><input type="checkbox" class="pick"' + (ada ? '' : ' disabled title="Guru belum mengisi alasan (min. 10 karakter)"') + '></td><td><b>' + esc(x.nama) + '</b><div class="mono muted text-[11px]">' + esc(x.nisn) + '</div></td><td>' + esc(x.kelas) + '</td><td>' + esc(x.mapel) + '<div class="muted text-[11.5px]">' + esc(x.guru) + '</div></td><td class="c mono">' + esc(x.prev) + '</td><td class="c mono"><b>' + esc(x.na) + '</b></td><td class="c mono" style="color:var(--alert)">' + esc(x.selisih) + '</td><td class="text-[12.5px]" style="max-width:300px">' + (ada ? esc(x.alasan) : '<span class="badge b-belum">Belum ada alasan dari guru</span>') + '</td><td><button class="btn ' + (ada ? 'sea' : 'ghost') + ' sm" onclick="kkOverride(\'' + attr(x.nilai_id) + '\',\'' + attr(x.nama) + '\',' + (ada ? 'true' : 'false') + ')">' + ic('check') + (ada ? 'Approve' : 'Isi alasan & setujui') + '</button></td></tr>';
           }).join('') + '</tbody></table></div>' : '<div class="muted text-[13px] py-2">Tidak ada siswa yang diblokir.</div>')) +
         cardHtml('Override disetujui', '', tbl(['Siswa', 'Kelas', 'Mapel', 'Selisih', 'Alasan', ''], d.overrides.map(function (x) { return '<tr class="row-over"><td>' + esc(x.nama) + '</td><td>' + esc(x.kelas) + '</td><td>' + esc(x.mapel) + '</td><td class="c mono">' + esc(x.selisih) + '</td><td class="text-[12px]">' + esc(x.alasan) + '</td><td>' + (x.status_plot === 'Approved' ? '' : '<button class="btn ghost sm" onclick="kkAksi(\'revokeOverride\',{nilai_id:\'' + x.nilai_id + '\'},\'Override dicabut\')">Cabut</button>') + '</td></tr>'; }))) +
-        cardHtml('Leger Submitted (unlock atas inisiatif Waka)', 'Gunakan bila guru belum mengajukan tetapi perlu perbaikan.', tbl(['Mapel', 'Kelas', 'Guru', ''], d.submitted.map(function (x) { return '<tr><td>' + esc(x.mapel) + '</td><td>' + esc(x.kelas) + '</td><td>' + esc(x.guru) + '</td><td><button class="btn ghost sm" onclick="kkAksi(\'unlockRemedial\',{plot_id:\'' + x.plot_id + '\'},\'Leger dibuka\')">' + ic('lock-open') + 'Unlock Remedial</button></td></tr>'; })));
+        '';
     });
   }
 };
+/* ---- Waka: finalisasi & buka finalisasi leger guru (satu atau banyak sekaligus) ---- */
+function kkKelasOpsi(list) { var k = {}; list.forEach(function (x) { k[x.kelas] = 1; }); return Object.keys(k).sort(U.kelasCompare); }
+function kkFinalHtml(d) {
+  var L = d.draft || []; var siap = L.filter(function (x) { return x.siap; }).length;
+  var kk = d.kktp || {};
+  var body = L.length ? '<div class="flex gap-2 flex-wrap items-center mb-2"><select class="inp sm" style="width:auto" onchange="kkFilter(\'kf\',this.value)"><option value="">Semua kelas</option>' + opsi(kkKelasOpsi(L), '') + '</select>' +
+    '<label class="cek"><input type="checkbox" onchange="kkPilihSemua(\'kf\',this.checked)"> Pilih semua yang siap</label><span class="flex-1"></span>' +
+    '<button class="btn emas sm" onclick="kkFinalisasi(kkTerpilih(\'kf\'))">' + ic('send') + 'Finalisasi terpilih</button></div>' +
+    '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="kf-tbl"><thead><tr><th class="c"></th><th>Mapel</th><th>Kelas</th><th>Guru</th><th class="c">Status</th><th class="c">Nilai lengkap</th><th class="c">Belum tuntas</th><th></th></tr></thead><tbody>' +
+    L.map(function (x) {
+      var ket = !x.total ? 'Belum ada siswa' : x.filled < x.total ? (x.total - x.filled) + ' siswa belum lengkap' : x.blocked ? x.blocked + ' siswa tren diblokir' : '';
+      return '<tr data-id="' + attr(x.plot_id) + '" data-kelas="' + attr(x.kelas) + '"><td class="c"><input type="checkbox" class="pick"' + (x.siap ? '' : ' disabled title="' + attr(ket) + '"') + '></td><td><b>' + esc(x.mapel) + '</b></td><td>' + esc(x.kelas) + '</td><td>' + esc(x.guru) + '</td><td class="c"><span class="badge ' + (x.status === 'Remedial' ? 'b-remed' : 'b-draft') + '">' + esc(x.status) + '</span></td>' +
+        '<td class="c mono">' + x.filled + '/' + x.total + (ket ? '<div class="text-[11px]" style="color:var(--alert)">' + esc(ket) + '</div>' : '') + '</td><td class="c mono">' + (x.belum_tuntas ? '<span class="badge b-remed">' + x.belum_tuntas + '</span>' : '0') + '</td>' +
+        '<td><button class="btn ghost sm" onclick="kkFinalisasi([\'' + attr(x.plot_id) + '\'])">' + ic('send') + 'Finalisasi</button></td></tr>';
+    }).join('') + '</tbody></table></div>' : '<div class="muted text-[13px] py-2">Semua leger sudah difinalisasi.</div>';
+  return cardHtml('Finalisasi leger oleh Waka (' + L.length + ' belum final · ' + siap + ' siap)', 'Waka dapat memfinalisasi leger guru — satu per satu atau centang massal. Siswa <b>belum tuntas</b> (di bawah KKM: X ' + esc(kk.X) + ' · XI ' + esc(kk.XI) + ' · XII ' + esc(kk.XII) + ') <b>tidak menghalangi</b> finalisasi. Yang belum bisa: nilai siswa belum lengkap, judul ajar/CP kosong, atau tren nilai diblokir.', body);
+}
+function kkBukaHtml(d) {
+  var L = d.submitted || [];
+  var body = L.length ? '<div class="flex gap-2 flex-wrap items-center mb-2"><select class="inp sm" style="width:auto" onchange="kkFilter(\'kb\',this.value)"><option value="">Semua kelas</option>' + opsi(kkKelasOpsi(L), '') + '</select>' +
+    '<label class="cek"><input type="checkbox" onchange="kkPilihSemua(\'kb\',this.checked)"> Pilih semua</label><span class="flex-1"></span>' +
+    '<button class="btn sea sm" onclick="kkBuka(kkTerpilih(\'kb\'))">' + ic('lock-open') + 'Buka finalisasi terpilih</button></div>' +
+    '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="kb-tbl"><thead><tr><th class="c"></th><th>Mapel</th><th>Kelas</th><th>Guru</th><th class="c">Belum tuntas</th><th></th></tr></thead><tbody>' +
+    L.map(function (x) { return '<tr data-id="' + attr(x.plot_id) + '" data-kelas="' + attr(x.kelas) + '"><td class="c"><input type="checkbox" class="pick"></td><td>' + esc(x.mapel) + '</td><td>' + esc(x.kelas) + '</td><td>' + esc(x.guru) + '</td><td class="c mono">' + (x.belum_tuntas ? '<span class="badge b-remed">' + x.belum_tuntas + '</span>' : '0') + '</td><td><button class="btn ghost sm" onclick="kkBuka([\'' + attr(x.plot_id) + '\'])">' + ic('lock-open') + 'Buka Finalisasi</button></td></tr>'; }).join('') + '</tbody></table></div>'
+    : '<div class="muted text-[13px] py-2">Belum ada leger yang difinalisasi.</div>';
+  return cardHtml('Buka finalisasi (' + L.length + ' leger Submitted)', 'Membuka kunci leger agar guru dapat memperbaiki/remedial (status menjadi Remedial), tanpa menunggu pengajuan guru. Setelah diperbaiki, guru atau Waka memfinalisasi kembali.', body);
+}
+function kkTerpilih(id) { return qa('#' + id + '-tbl tbody tr:not([hidden]) input.pick:checked').map(function (c) { return c.closest('tr').getAttribute('data-id'); }); }
+function kkPilihSemua(id, on) { qa('#' + id + '-tbl tbody tr:not([hidden]) input.pick:not(:disabled)').forEach(function (c) { c.checked = on; }); }
+function kkFilter(id, kelas) { qa('#' + id + '-tbl tbody tr').forEach(function (tr) { var tampil = !kelas || tr.getAttribute('data-kelas') === kelas; tr.hidden = !tampil; if (!tampil) { var c = tr.querySelector('input.pick'); if (c) c.checked = false; } }); }
+function kkHasil(r, aksi) {
+  var g = r.gagal || [];
+  if (!g.length) { toast(r.ok.length + ' leger ' + aksi + '.', 'ok'); renderView(); return; }
+  modal({ title: r.ok.length + ' leger ' + aksi + ', ' + g.length + ' belum bisa', body: '<ul style="padding-left:18px;font-size:13px;line-height:1.6">' + g.map(function (x) { return '<li><b>' + esc(x.mapel || x.plot_id) + ' ' + esc(x.kelas || '') + '</b><div class="muted" style="white-space:pre-line">' + esc(x.alasan) + '</div></li>'; }).join('') + '</ul>', actions: [{ label: 'Tutup', cls: 'sea' }] });
+  renderView();
+}
+function kkFinalisasi(ids) {
+  if (!ids.length) { toast('Centang leger yang akan difinalisasi.', 'bad'); return; }
+  konfirmasi('Finalisasi ' + ids.length + ' leger?', 'Leger dikunci (Submitted) atas nama Anda dan langsung terbaca di Leger Wali Kelas. Siswa belum tuntas tetap tercatat "Belum Tuntas". Tercatat di Audit Log.', 'Finalisasi ' + ids.length + ' leger', 'emas').then(function (ok) {
+    if (ok) api('finalisasiMassal', { plot_ids: ids.join(',') }, { msg: 'Memfinalisasi…' }).then(function (r) { kkHasil(r, 'difinalisasi'); }).catch(function () { });
+  });
+}
+function kkBuka(ids) {
+  if (!ids.length) { toast('Centang leger yang akan dibuka.', 'bad'); return; }
+  konfirmasi('Buka finalisasi ' + ids.length + ' leger?', 'Status leger menjadi <b>Remedial</b> sehingga guru dapat mengubah nilai. Pengajuan rapor wali kelas yang terkait dikembalikan ke Draft. Tercatat di Audit Log.', 'Buka ' + ids.length + ' leger', 'sea').then(function (ok) {
+    if (ok) api('bukaFinalisasi', { plot_ids: ids.join(',') }, { msg: 'Membuka…' }).then(function (r) { kkHasil(r, 'dibuka'); }).catch(function () { });
+  });
+}
 function kkAksi(a, p, msg) { api(a, p).then(function () { toast(msg + '.', 'ok'); renderView(); }).catch(function () { }); }
 function kkTolak(a, p) { tanyaTeks('Tolak permintaan', 'Alasan penolakan (opsional)', { ok: 'Tolak', gaya: 'bahaya' }).then(function (v) { if (v === null) return; p.alasan = v; kkAksi(a, p, 'Permintaan ditolak'); }); }
 function kkOverride(id, nama, adaAlasan) {

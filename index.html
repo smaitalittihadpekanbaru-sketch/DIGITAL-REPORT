@@ -569,7 +569,7 @@ var RaporCore = (function () {
   /* ---------------- SKEMA 9 TABEL DATABASE ---------------- */
   var SCHEMA = {
     Users_Roles: ['user_id', 'nip', 'nama_lengkap', 'email_belajar_id', 'password_hash', 'role_utama', 'is_walas', 'kelas_walas', 'plotting_fixed', 'catatan_revisi', 'created_at', 'last_login', 'status_akun', 'mapel_diampu', 'ekskul_dibina', 'is_bpi'],
-    Siswa_dan_Kelas: ['nisn', 'nama_siswa', 'kelas_aktif', 'jenjang', 'fase', 'kktp_min', 'angkatan', 'status_siswa', 'nis', 'jenis_kelamin', 'paket', 'mapel_pilihan', 'nisn_sementara'],
+    Siswa_dan_Kelas: ['nisn', 'nama_siswa', 'kelas_aktif', 'jenjang', 'fase', 'kktp_min', 'angkatan', 'status_siswa', 'nis', 'jenis_kelamin', 'paket', 'mapel_pilihan', 'nisn_sementara', 'tanggal_keluar', 'keterangan_keluar'],
     Data_Walas: ['walas_id', 'kelas', 'nama_walas', 'nip_walas', 'email_walas', 'status', 'user_id'],
     Master_Mapel_KKTP: ['mapel_id', 'kode_mapel', 'nama_mapel', 'kelompok_mapel', 'jenis_mapel', 'urutan_rapor', 'bobot_formatif', 'bobot_sumatif', 'kktp_x', 'kktp_xi', 'kktp_xii', 'max_karakter_komen', 'jenjang_berlaku', 'pilihan_di', 'status'],
     Plotting_Mengajar_Fixed: ['plot_id', 'tahun_ajaran', 'semester', 'guru_id', 'nama_guru', 'email_guru', 'mapel_id', 'nama_mapel', 'kelas', 'judul_ajar', 'status_kunci', 'is_fixed', 'catatan_kunci', 'updated_at', 'submitted_at', 'jumlah_unit'],
@@ -808,7 +808,12 @@ var RaporCore = (function () {
   function coreNama(s) { return str(s).split(',')[0].toUpperCase().replace(/[^A-Z]/g, ''); }
   function sameNama(a, b) { var x = coreNama(a), y = coreNama(b); return !!x && !!y && (x === y || x.indexOf(y) === 0 || y.indexOf(x) === 0); }
   function pad(n, w) { var s = String(n); while (s.length < w) s = '0' + s; return s; }
-  function byNama(a, b) { return str(a.nama_siswa).localeCompare(str(b.nama_siswa), 'id'); }
+  /* Urutan siswa sesuai administrasi sekolah (DATA SISWA): NIS dari kecil ke besar.
+   * Siswa tanpa NIS diletakkan setelahnya, urut nama. Dipakai untuk SEMUA daftar siswa (leger, rapor, identitas, ekskul, BPI). */
+  function nisAngka(v) { return str(v).replace(/\.0+$/, '').replace(/[^0-9]/g, '').replace(/^0+(?=\d)/, ''); }
+  function bandingNis(x, y) { x = nisAngka(x); y = nisAngka(y); if (x && y) { if (x.length !== y.length) return x.length - y.length; return x < y ? -1 : x > y ? 1 : 0; } if (x) return -1; if (y) return 1; return 0; }
+  function urutSiswa(a, b) { return bandingNis(a && a.nis, b && b.nis) || str(a && (a.nama_siswa || a.nama)).localeCompare(str(b && (b.nama_siswa || b.nama)), 'id'); }
+  function byNama(a, b) { return urutSiswa(a, b); }
 
   function normKelas(s) {
     var t = str(s).toUpperCase().replace(/KELAS/g, ' ').replace(/[._\-\/]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1234,6 +1239,38 @@ var RaporCore = (function () {
     };
   }
   /* Bersihkan isian identitas dari form/impor: hanya kolom resmi, teks dirapikan, tanggal → yyyy-mm-dd */
+  /* Perapian huruf untuk tampilan identitas: "JL. LEMBAH DAMAI" → "Jl. Lembah Damai", "MTSN 1 PEKANBARU" → "MTsN 1 Pekanbaru".
+   * Hanya kata yang seluruhnya huruf kapital yang diubah (isian yang sudah diketik rapi dibiarkan). Singkatan baku tetap kapital. */
+  var SINGKATAN_ = (function () {
+    var m = {};
+    ('RT RW IRT PNS ASN PPPK TNI POLRI DPRD DPR BUMN BUMD BUMDES PT CV UD KM BPD BRP BMT TKJP PHR CPI PCR ICBS IP IT YKPI YKKPI PKBM PGII ' +
+      'SD SDN SDS SDIT MI MIN SMP SMPN SMPS SMPIT SMA SMAN SMAS SMAIT SMK SMKN MA MAN MAS PAUD TK TPA TPQ UIN UIR UNRI UMRI IAIN STAI STIE ' +
+      'SE SH ST MM MH MT MBA KH NTB NTT DKI DIY KPR PPAT PKU ' +
+      'II III IV VI VII VIII IX XI XII XIII XIV XV').split(' ').forEach(function (k) { m[k] = k; });
+    m.MTS = 'MTs'; m.MTSN = 'MTsN'; m.MTSS = 'MTsS'; m.SPA = 'Sp.A'; m.SPOG = 'Sp.OG'; m.SPPD = 'Sp.PD';
+    return m;
+  })();
+  var KATA_KECIL_ = { dan: 1, atau: 1 };
+  function rapikanTeks(v) {
+    var s = str(v); if (!s) return s;
+    var pertama = true;
+    return s.replace(/[A-Za-z\u00C0-\u024F']+/g, function (w) {
+      var awal = pertama; pertama = false;
+      var huruf = w.replace(/'/g, '');
+      if (huruf.length <= 1 || huruf !== huruf.toUpperCase()) return w;          // satu huruf (inisial/blok) atau sudah rapi
+      if (SINGKATAN_[huruf]) return SINGKATAN_[huruf];
+      var low = w.toLowerCase();
+      if (!awal && KATA_KECIL_[low]) return low;
+      return low.charAt(0).toUpperCase() + low.slice(1);
+    });
+  }
+  /* nilai identitas siap cetak: nama siswa KAPITAL, lainnya huruf awal kapital */
+  var IDENTITAS_TETAP_ = { nisn: 1, nis: 1, telp_siswa: 1, telp_ortu: 1, telp_wali: 1, jenis_kelamin: 1, agama: 1, diterima_kelas: 1, tanggal_lahir: 1, diterima_tanggal: 1, anak_ke: 1 };
+  function teksIdentitas(r, k) {
+    var v = str(r && r[k]);
+    if (k === 'nama_lengkap' || k === 'nama_siswa') return v.toUpperCase();
+    return IDENTITAS_TETAP_[k] ? v : rapikanTeks(v);
+  }
   function normIdentitas(src) {
     var o = {}; src = src || {};
     IDENTITAS_KOLOM.forEach(function (k) {
@@ -1401,6 +1438,9 @@ var RaporCore = (function () {
       for (i = 0; i < ms.length; i++) if (upperClean(ms[i].nama_mapel) === t) return ms[i].mapel_id;
       return null;
     }
+    var STATUS_KELUAR = ['Pindah', 'Keluar'];
+    function siswaKeluar(s) { return STATUS_KELUAR.indexOf(str(s && s.status_siswa)) >= 0; }
+    function aktifMap() { var m = {}; activeStudents().forEach(function (s) { m[s.nisn] = 1; }); return m; }
     function activeStudents() { return T('Siswa_dan_Kelas').filter(function (s) { return str(s.status_siswa || 'Aktif').toLowerCase() === 'aktif'; }); }
     function jumlahSiswaPerKelas() { var m = {}; activeStudents().forEach(function (s) { m[s.kelas_aktif] = (m[s.kelas_aktif] || 0) + 1; }); return m; }
     /* Siswa aktif di satu kelas. Bila kosong, baca ulang sheet Siswa_dan_Kelas langsung (lewati cache) sekali per permintaan —
@@ -1636,9 +1676,12 @@ var RaporCore = (function () {
         }
         r.rata_kumulatif = semAvg.length ? round(semAvg.reduce(function (a, b) { return a + b; }, 0) / semAvg.length, 2) : '';
       });
+      /* siswa Pindah/Keluar tidak ikut peringkat angkatan */
+      var keluar = {}; T('Siswa_dan_Kelas').forEach(function (s) { if (siswaKeluar(s)) keluar[s.nisn] = 1; });
+      var ikut = rows.filter(function (o) { return !keluar[o.nisn] && o.rata_kumulatif !== ''; });
       rows.forEach(function (r) {
-        if (r.rata_kumulatif === '') { r.peringkat_angkatan = ''; return; }
-        r.peringkat_angkatan = rows.filter(function (o) { return o.rata_kumulatif !== '' && o.rata_kumulatif > r.rata_kumulatif; }).length + 1;
+        if (r.rata_kumulatif === '' || keluar[r.nisn]) { r.peringkat_angkatan = ''; return; }
+        r.peringkat_angkatan = ikut.filter(function (o) { return o.rata_kumulatif > r.rata_kumulatif; }).length + 1;
       });
       upsert('Leger_Angkatan', rows);
     }
@@ -2140,6 +2183,67 @@ var RaporCore = (function () {
         logAudit(u, 'UBAH_DATA_SISWA', 'Siswa_dan_Kelas', out.length + ' siswa diperbarui');
         return { saved: out.length };
       });
+    };
+    /* ----- Siswa pindah / keluar ----- */
+    /* Tandai Pindah/Keluar: siswa hilang dari semua daftar periode berjalan (leger, rapor, identitas, ekskul, BPI, peringkat).
+     * Nilai yang sudah ada TIDAK dihapus (arsip) sehingga bisa dipulihkan dengan aktifkanSiswa. */
+    A.pindahkanSiswa = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat memproses siswa pindah.');
+      var status = str(p.status || 'Pindah'); status = status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
+      if (STATUS_KELUAR.indexOf(status) < 0) fail('Status harus Pindah atau Keluar.');
+      var d0 = new Date(); var tgl = tglIso(p.tanggal) || (d0.getFullYear() + '-' + pad(d0.getMonth() + 1, 2) + '-' + pad(d0.getDate(), 2));
+      var ket = str(p.keterangan).slice(0, 250);
+      var list = listOf(p.nisn || p.nisns).map(normNisn).filter(Boolean);
+      if (!list.length) fail('Pilih siswa yang akan diproses.');
+      return locked(function () {
+        var out = [], nama = [], angk = {};
+        list.forEach(function (n) {
+          var s = studentByNisn(n); if (!s) fail('Siswa dengan NISN ' + n + ' tidak ditemukan.');
+          var x = clone(s); x.status_siswa = status; x.tanggal_keluar = tgl; x.keterangan_keluar = ket;
+          out.push(x); nama.push(s.nama_siswa + ' (' + s.kelas_aktif + ')'); if (str(s.angkatan)) angk[s.angkatan] = 1;
+        });
+        upsert('Siswa_dan_Kelas', out);
+        Object.keys(angk).forEach(recomputeAngkatan);
+        logAudit(u, 'SISWA_' + status.toUpperCase(), 'Siswa_dan_Kelas', nama.join(', ') + ' · ' + tgl + (ket ? ' · ' + ket : ''));
+        return { diproses: out.length, status: status };
+      });
+    };
+    A.aktifkanSiswa = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat mengaktifkan kembali siswa.');
+      var n = normNisn(p.nisn); var s = studentByNisn(n); if (!s) fail('Siswa tidak ditemukan.');
+      var kelas = p.kelas ? normKelas(p.kelas) : s.kelas_aktif;
+      if (!isValidKelas(kelas)) fail('Kelas "' + kelas + '" tidak valid.');
+      return locked(function () {
+        var c = cfg(); var x = clone(s); var j = jenjangOf(kelas);
+        x.status_siswa = 'Aktif'; x.tanggal_keluar = ''; x.keterangan_keluar = '';
+        x.kelas_aktif = kelas; x.jenjang = j; x.fase = faseOf(j); x.kktp_min = c.kktp[j];
+        upsert('Siswa_dan_Kelas', [x]);
+        if (str(x.angkatan)) recomputeAngkatan(x.angkatan);
+        logAudit(u, 'SISWA_AKTIF_KEMBALI', 'Siswa_dan_Kelas', s.nama_siswa + ' → ' + kelas);
+        return { ok: true, kelas: kelas };
+      });
+    };
+    /* Hapus permanen: hanya untuk siswa yang sudah berstatus Pindah/Keluar. Menghapus SELURUH data siswa
+     * (data siswa, identitas, nilai mapel, leger walas, ekskul, BPI, karakter, leger angkatan) di semua periode. */
+    A.hapusSiswa = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat menghapus data siswa.');
+      if (str(p.konfirmasi).toUpperCase() !== 'HAPUS') fail('Ketik HAPUS untuk konfirmasi.');
+      var list = listOf(p.nisn || p.nisns).map(normNisn).filter(Boolean);
+      if (!list.length) fail('Pilih siswa yang akan dihapus.');
+      var set = {}, nama = [], angk = {};
+      list.forEach(function (n) {
+        var s = studentByNisn(n); if (!s) fail('Siswa dengan NISN ' + n + ' tidak ditemukan.');
+        if (!siswaKeluar(s)) fail(s.nama_siswa + ' masih berstatus ' + (s.status_siswa || 'Aktif') + '. Tandai Pindah/Keluar terlebih dahulu.');
+        set[n] = 1; nama.push(s.nama_siswa + ' (' + s.kelas_aktif + ')'); if (str(s.angkatan)) angk[s.angkatan] = 1;
+      });
+      var jumlah = {};
+      ['Leger_Nilai_Mapel', 'Leger_Rapor_Walas', 'Nilai_Ekskul', 'Nilai_BPI', 'Nilai_Karakter', 'Identitas_Siswa', 'Leger_Angkatan', 'Siswa_dan_Kelas'].forEach(function (t) {
+        var keys = T(t).filter(function (r) { return set[normNisn(r.nisn)]; }).map(function (r) { return r[KEYS[t]]; }).filter(function (k) { return str(k) !== ''; });
+        if (keys.length) { removeRows(t, keys); jumlah[t] = keys.length; }
+      });
+      Object.keys(angk).forEach(recomputeAngkatan);
+      logAudit(u, 'HAPUS_SISWA', 'Siswa_dan_Kelas', nama.join(', ') + ' · ' + JSON.stringify(jumlah));
+      return { dihapus: list.length, baris: jumlah };
     };
     A.getWalasList = function (p) {
       var u = auth(p); requireRole(u, [ROLE.WAKA, ROLE.KEPSEK]);
@@ -2926,7 +3030,9 @@ var RaporCore = (function () {
     function bpiIdOf(per, nisn) { return 'B-' + periodKey(per.ta, per.sem) + '-' + nisn; }
     function karIdOf(plotId, nisn) { return 'K-' + String(plotId).replace(/^P-/, '') + '-' + nisn; }
     function siswaMap() { var m = {}; T('Siswa_dan_Kelas').forEach(function (s) { m[s.nisn] = s; }); return m; }
-    function siswaRingkas(s) { return { nisn: s.nisn, nama_siswa: s.nama_siswa, kelas: s.kelas_aktif, jk: str(s.jenis_kelamin) }; }
+    function siswaRingkas(s) { return { nisn: s.nisn, nis: str(s.nis), nama_siswa: s.nama_siswa, kelas: s.kelas_aktif, jk: str(s.jenis_kelamin) }; }
+    /* pembanding daftar yang hanya membawa NISN: NIS diambil dari Siswa_dan_Kelas */
+    function urutDenganNis(kolomKelas) { var m = {}; T('Siswa_dan_Kelas').forEach(function (s) { m[s.nisn] = str(s.nis); }); return function (a, b) { return (kolomKelas ? kelasCompare(a[kolomKelas], b[kolomKelas]) : 0) || urutSiswa({ nis: a.nis || m[a.nisn], nama_siswa: a.nama_siswa }, { nis: b.nis || m[b.nisn], nama_siswa: b.nama_siswa }); }; }
     function kelasTerkunci(kelas) { return kelasStatus(kelas) === 'Approved'; }
     function namaEkskulValid(n) {
       var d = (cfg().ekskul || {}).daftar || [];
@@ -2991,8 +3097,9 @@ var RaporCore = (function () {
       if (!bolehEkskul(u, ek)) fail('Anda bukan Pembina ekskul ' + ek + '.');
       var semua = T('Nilai_Ekskul').filter(function (r) { return r.tahun_ajaran === per.ta && r.semester === per.sem; });
       var hit = {}; semua.forEach(function (r) { hit[r.ekskul] = (hit[r.ekskul] || 0) + 1; });
-      var rows = semua.filter(function (r) { return r.ekskul === ek; }).map(function (r) { return { nisn: r.nisn, nama_siswa: r.nama_siswa, kelas: r.kelas, predikat: str(r.predikat), deskripsi: str(r.deskripsi), nama_pembina: str(r.nama_pembina), terkunci: kelasTerkunci(r.kelas) }; })
-        .sort(function (a, b) { return kelasCompare(a.kelas, b.kelas) || str(a.nama_siswa).localeCompare(str(b.nama_siswa), 'id'); });
+      var akt = aktifMap();
+      var rows = semua.filter(function (r) { return r.ekskul === ek && akt[r.nisn]; }).map(function (r) { return { nisn: r.nisn, nama_siswa: r.nama_siswa, kelas: r.kelas, predikat: str(r.predikat), deskripsi: str(r.deskripsi), nama_pembina: str(r.nama_pembina), terkunci: kelasTerkunci(r.kelas) }; })
+        .sort(urutDenganNis('kelas'));
       return { period: per, ekskul: ek, daftar: mine, rekap: mine.map(function (e) { return { ekskul: e, jumlah: hit[e] || 0 }; }), rows: rows, deskripsi: (c.ekskul || {}).deskripsi || {}, siswa: activeStudents().map(siswaRingkas), sekolah: c.sekolah.nama, pembina: me.nama_lengkap };
     };
     A.saveEkskul = function (p) {
@@ -3031,8 +3138,9 @@ var RaporCore = (function () {
       var mentorId = isPimpinan(u) && p.mentor_id ? str(p.mentor_id) : me.user_id;
       var semua = T('Nilai_BPI').filter(function (r) { return r.tahun_ajaran === per.ta && r.semester === per.sem; });
       var pemilik = {}; semua.forEach(function (r) { pemilik[r.nisn] = { id: r.mentor_id, nama: r.nama_mentor }; });
-      var rows = semua.filter(function (r) { return r.mentor_id === mentorId; }).map(function (r) { return bpiBaris(r, c); })
-        .sort(function (a, b) { return str(a.kelompok).localeCompare(str(b.kelompok), 'id') || kelasCompare(a.kelas, b.kelas) || str(a.nama_siswa).localeCompare(str(b.nama_siswa), 'id'); });
+      var akt = aktifMap();
+      var rows = semua.filter(function (r) { return r.mentor_id === mentorId && akt[r.nisn]; }).map(function (r) { return bpiBaris(r, c); })
+        .sort((function () { var u = urutDenganNis('kelas'); return function (a, b) { return str(a.kelompok).localeCompare(str(b.kelompok), 'id', { numeric: true }) || u(a, b); }; })());
       var mentors = {}; semua.forEach(function (r) { var m = mentors[r.mentor_id] = mentors[r.mentor_id] || { mentor_id: r.mentor_id, nama: r.nama_mentor, jumlah: 0, lengkap: 0 }; m.jumlah++; if (toNum(r.rata_bpi) !== null) m.lengkap++; });
       return {
         period: per, kkm: toNum(c.bpi_kkm) || 80, skl: BPI_SKL, komp: BPI_KOMP, rows: rows, mentor_id: mentorId, mentor: (userById(mentorId) || me).nama_lengkap,
@@ -3252,7 +3360,7 @@ var RaporCore = (function () {
         var sems = {};
         for (var k = 1; k <= 6; k++) { var o = parseJSON(r['sem' + k + '_json'], {}); sems[k] = o; Object.keys(o).forEach(function (key) { if (key.charAt(0) !== '_') used[key] = 1; }); }
         return { nisn: r.nisn, nama_siswa: r.nama_siswa, kelas_saat_ini: r.kelas_saat_ini, angkatan: r.angkatan, sems: sems, rata_kumulatif: r.rata_kumulatif, peringkat_angkatan: r.peringkat_angkatan };
-      }).sort(function (a, b) { return kelasCompare(a.kelas_saat_ini, b.kelas_saat_ini) || str(a.nama_siswa).localeCompare(str(b.nama_siswa), 'id'); });
+      }).sort(urutDenganNis('kelas_saat_ini'));
       var mapel = mapelList().filter(function (m) { return used[m.mapel_id]; }).map(function (m) { return { mapel_id: m.mapel_id, kode_mapel: m.kode_mapel, nama_mapel: m.nama_mapel }; });
       return { angkatan: Object.keys(angList).sort().reverse().map(function (a) { return { angkatan: a, jumlah: angList[a] }; }), rows: out, mapel: mapel };
     };
@@ -3625,7 +3733,7 @@ var RaporCore = (function () {
   return {
     VERSION: VERSION, SCHEMA: SCHEMA, TABLE_ORDER: TABLE_ORDER, SYSTEM_TABLES: SYSTEM_TABLES, KEYS: KEYS, ROLE: ROLE, ROLE_LABEL: ROLE_LABEL, EMAIL_RE: EMAIL_RE,
     LEVELS: LEVELS, PREDIKAT: PREDIKAT, KOMPONEN: KOMPONEN, KOMP_KEYS: KOMP_KEYS, BPI_SKL: BPI_SKL, BPI_KOMP: BPI_KOMP, KARAKTER_SKL: KARAKTER_SKL, KARAKTER_SKOR: KARAKTER_SKOR, DEFAULT_MAPEL: DEFAULT_MAPEL, DEFAULT_CONFIG: DEFAULT_CONFIG, MAPEL_ALIAS: MAPEL_ALIAS, MAPEL_JENJANG: MAPEL_JENJANG, IDENTITAS_KOLOM: IDENTITAS_KOLOM, UNIT_MAX: UNIT_MAX,
-    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
+    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, rapikanTeks: rapikanTeks, teksIdentitas: teksIdentitas, urutSiswa: urutSiswa, bandingNis: bandingNis, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
     sha256Hex: sha256Hex, hmacHex: hmacHex, hashPassword: hashPassword, checkPassword: checkPassword,
     defaultMapelRows: function () {
       var c = DEFAULT_CONFIG;
@@ -7295,20 +7403,31 @@ VIEWS.siswa = {
       S.sw = d; S.swEdit = {};
       var kelas = prm.kelas || '';
       var kl = []; d.rows.forEach(function (s) { if (kl.indexOf(s.kelas_aktif) < 0) kl.push(s.kelas_aktif); }); kl.sort(U.kelasCompare);
-      var rows = d.rows.filter(function (s) { return (!kelas || s.kelas_aktif === kelas) && (!prm.tp || s.tanpa_pilihan); });
-      el.innerHTML = heroHtml({ icon: 'users-round', eyebrow: 'Master peserta didik berbasis NISN', title: 'Data Siswa & Paket Mapel', sub: 'Kelas XI: paket SAINS/SOSIAL. Kelas XII: paket A (Kesehatan), B (Teknik), C (Sosial). Mapel pilihan menentukan siapa yang tampil di leger mapel peminatan.', gates: [{ l: 'Total siswa', v: d.rows.length }, { l: 'XI/XII tanpa paket', v: d.tanpa_pilihan, cls: d.tanpa_pilihan ? 'warn' : 'done' }] }) +
-        '<div class="card"><div class="flex gap-2 flex-wrap items-center mb-3"><select class="inp" style="width:auto" onchange="go(\'siswa\',{kelas:this.value})"><option value="">Semua kelas</option>' + opsi(kl, kelas) + '</select>' +
-        '<label class="cek"><input type="checkbox" ' + (prm.tp ? 'checked' : '') + ' onchange="go(\'siswa\',{kelas:\'' + attr(kelas) + '\',tp:this.checked?1:0})"> Hanya yang belum berpaket</label>' +
+      var st = prm.st || 'aktif'; S.swSt = st; S.swKelas = kelas;
+      var keluarSw = function (s) { return ['Pindah', 'Keluar'].indexOf(s.status_siswa) >= 0; };
+      var nKeluar = d.rows.filter(keluarSw).length, nAktif = d.rows.filter(function (s) { return (s.status_siswa || 'Aktif') === 'Aktif'; }).length;
+      var rows = d.rows.filter(function (s) {
+        var cocokSt = st === 'semua' ? true : st === 'keluar' ? keluarSw(s) : !keluarSw(s);
+        return cocokSt && (!kelas || s.kelas_aktif === kelas) && (!prm.tp || s.tanpa_pilihan);
+      });
+      el.innerHTML = heroHtml({ icon: 'users-round', eyebrow: 'Master peserta didik berbasis NISN', title: 'Data Siswa & Paket Mapel', sub: 'Kelas XI: paket SAINS/SOSIAL. Kelas XII: paket A (Kesehatan), B (Teknik), C (Sosial). Mapel pilihan menentukan siapa yang tampil di leger mapel peminatan.', gates: [{ l: 'Siswa aktif', v: nAktif }, { l: 'Pindah / keluar', v: nKeluar }, { l: 'XI/XII tanpa paket', v: d.tanpa_pilihan, cls: d.tanpa_pilihan ? 'warn' : 'done' }] }) +
+        '<div class="card"><div class="flex gap-2 flex-wrap items-center mb-3"><select class="inp" style="width:auto" onchange="go(\'siswa\',{kelas:this.value,st:\'' + st + '\'})"><option value="">Semua kelas</option>' + opsi(kl, kelas) + '</select>' +
+        '<select class="inp" style="width:auto" onchange="go(\'siswa\',{kelas:\'' + attr(kelas) + '\',st:this.value})">' + opsi([{ v: 'aktif', l: 'Siswa aktif / lulus' }, { v: 'keluar', l: 'Pindah / keluar (' + nKeluar + ')' }, { v: 'semua', l: 'Semua status' }], st) + '</select>' +
+        '<label class="cek"><input type="checkbox" ' + (prm.tp ? 'checked' : '') + ' onchange="go(\'siswa\',{kelas:\'' + attr(kelas) + '\',st:\'' + st + '\',tp:this.checked?1:0})"> Hanya yang belum berpaket</label>' +
         '<input class="inp" style="max-width:260px" placeholder="Cari nama / NISN…" oninput="swCari(this.value)">' +
-        '<span class="flex-1"></span><span class="muted text-[12.5px]">Pilih beberapa siswa lalu:</span><select class="inp" style="width:auto" id="sw-bulk"><option value="">— paket —</option>' + opsi(Object.keys(d.paket.XI || {}).map(function (p) { return { v: p, l: 'XI · ' + p }; }).concat(Object.keys(d.paket.XII || {}).map(function (p) { return { v: p, l: 'XII · Paket ' + p }; }))) + '</select><button class="btn ghost sm" onclick="swBulk()">Terapkan</button><button class="btn sea" onclick="swSimpan()">' + ic('save') + 'Simpan Perubahan</button></div>' +
-        '<div class="tbl-wrap"><table class="tbl" id="sw-tbl"><thead><tr><th class="c"><input type="checkbox" onchange="qa(\'#sw-tbl tbody input.pick\').forEach(function(c){if(c.closest(\'tr\').style.display!==\'none\')c.checked=this.checked}.bind(this))"></th><th>NISN</th><th>Nama Siswa</th><th>Kelas</th><th>Angkatan</th><th>Paket</th><th>Mapel Pilihan (kode)</th><th class="c">Jml Mapel</th><th>Status</th></tr></thead><tbody>' +
+        '<span class="flex-1"></span><span class="muted text-[12.5px]">Pilih beberapa siswa lalu:</span><select class="inp" style="width:auto" id="sw-bulk"><option value="">— paket —</option>' + opsi(Object.keys(d.paket.XI || {}).map(function (p) { return { v: p, l: 'XI · ' + p }; }).concat(Object.keys(d.paket.XII || {}).map(function (p) { return { v: p, l: 'XII · Paket ' + p }; }))) + '</select><button class="btn ghost sm" onclick="swBulk()">Terapkan</button>' + (st === 'keluar' ? '<button class="btn ghost sm" onclick="swHapus(swTerpilih())" style="color:#b42318">' + ic('trash-2') + 'Hapus permanen terpilih</button>' : '<button class="btn ghost sm" onclick="swPindah(swTerpilih())">' + ic('user-minus') + 'Tandai pindah</button>') + '<button class="btn sea" onclick="swSimpan()">' + ic('save') + 'Simpan Perubahan</button></div>' +
+        '<div class="tbl-wrap"><table class="tbl" id="sw-tbl"><thead><tr><th class="c"><input type="checkbox" onchange="qa(\'#sw-tbl tbody input.pick\').forEach(function(c){if(c.closest(\'tr\').style.display!==\'none\')c.checked=this.checked}.bind(this))"></th><th>NISN</th><th>Nama Siswa</th><th>Kelas</th><th>Angkatan</th><th>Paket</th><th>Mapel Pilihan (kode)</th><th class="c">Jml Mapel</th><th>Status</th><th class="c">Aksi</th></tr></thead><tbody>' +
         rows.map(function (s) {
           var j = s.jenjang, pk = d.paket[j] ? Object.keys(d.paket[j]) : [];
           return '<tr data-n="' + attr(s.nisn) + '" data-cari="' + attr((s.nama_siswa + ' ' + s.nisn).toLowerCase()) + '"><td class="c"><input type="checkbox" class="pick"></td><td class="mono text-[12px]">' + esc(s.nisn) + (U.isTrue(s.nisn_sementara) ? ' <span class="badge b-unlock">sementara</span>' : '') + '</td><td><input class="inp sm" data-k="nama_siswa" value="' + attr(s.nama_siswa) + '" style="min-width:220px"></td><td><input class="inp sm mono" data-k="kelas_aktif" value="' + attr(s.kelas_aktif) + '" style="width:72px"></td><td class="mono text-[12px]">' + esc(s.angkatan) + '</td>' +
             '<td>' + (j === 'X' ? '<span class="muted">–</span>' : '<select class="inp sm" data-k="paket" style="width:auto"><option value="">—</option>' + opsi(pk, s.paket) + '</select>') + '</td>' +
             '<td>' + (j === 'X' ? '<span class="muted text-[12px]">semua mapel</span>' : '<input class="inp sm mono" data-k="mapel_pilihan" value="' + attr(s.mapel_pilihan) + '" placeholder="ikut paket" style="width:170px">') + '</td>' +
-            '<td class="c mono">' + s.jumlah_mapel + (s.tanpa_pilihan ? ' <span class="badge b-unlock">!</span>' : '') + '</td><td><select class="inp sm" data-k="status_siswa" style="width:auto">' + opsi(['Aktif', 'Lulus', 'Pindah', 'Keluar'], s.status_siswa || 'Aktif') + '</select></td></tr>';
-        }).join('') + '</tbody></table></div><div class="muted text-[11.5px] mt-2">Kode mapel: ' + esc(S.boot.mapel.map(function (m) { return m.kode_mapel; }).join(', ')) + '. Kosongkan Mapel Pilihan agar mengikuti Paket.</div></div>';
+            '<td class="c mono">' + s.jumlah_mapel + (s.tanpa_pilihan ? ' <span class="badge b-unlock">!</span>' : '') + '</td>' + (keluarSw(s)
+              ? '<td><span class="badge b-block">' + esc(s.status_siswa) + '</span><div class="muted text-[11.5px] mt-1">' + esc(s.tanggal_keluar ? U.tglPanjang(s.tanggal_keluar) : '') + (s.keterangan_keluar ? ' · ' + esc(s.keterangan_keluar) : '') + '</div></td>' +
+                '<td class="c" style="white-space:nowrap"><button class="ikon-btn" title="Aktifkan kembali" onclick="swAktifkan(\'' + attr(s.nisn) + '\')">' + ic('undo-2') + '</button><button class="ikon-btn" title="Hapus permanen" style="color:#b42318" onclick="swHapus([\'' + attr(s.nisn) + '\'])">' + ic('trash-2') + '</button></td>'
+              : '<td><select class="inp sm" data-k="status_siswa" style="width:auto">' + opsi(['Aktif', 'Lulus'], s.status_siswa || 'Aktif') + '</select></td>' +
+                '<td class="c"><button class="btn ghost sm" title="Siswa pindah / keluar sekolah" onclick="swPindah([\'' + attr(s.nisn) + '\'])">' + ic('user-minus') + 'Pindah</button></td>') + '</tr>';
+        }).join('') + (rows.length ? '' : '<tr><td colspan="10" class="c muted" style="padding:18px">' + (st === 'keluar' ? 'Belum ada siswa yang pindah / keluar.' : 'Tidak ada siswa.') + '</td></tr>') + '</tbody></table></div><div class="muted text-[11.5px] mt-2">Siswa yang ditandai <b>Pindah/Keluar</b> otomatis hilang dari leger, rapor, cover &amp; identitas, ekskul, BPI, dan peringkat. Nilainya tetap tersimpan sampai dihapus permanen. Kode mapel: ' + esc(S.boot.mapel.map(function (m) { return m.kode_mapel; }).join(', ')) + '. Kosongkan Mapel Pilihan agar mengikuti Paket.</div></div>';
       var tb = q('sw-tbl').querySelector('tbody');
       tb.addEventListener('input', function (e) { var t = e.target, k = t.getAttribute('data-k'); if (!k) return; var n = t.closest('tr').getAttribute('data-n'); (S.swEdit[n] = S.swEdit[n] || { nisn: n })[k] = t.value; setDirty(true); });
       tb.addEventListener('change', function (e) { var t = e.target, k = t.getAttribute('data-k'); if (!k) return; var n = t.closest('tr').getAttribute('data-n'); (S.swEdit[n] = S.swEdit[n] || { nisn: n })[k] = t.value; setDirty(true); });
@@ -7316,6 +7435,54 @@ VIEWS.siswa = {
     });
   }
 };
+function swTerpilih() { return qa('#sw-tbl tbody input.pick:checked').map(function (c) { return c.closest('tr').getAttribute('data-n'); }); }
+function swSiswa(n) { return ((S.sw && S.sw.rows) || []).filter(function (s) { return s.nisn === n; })[0]; }
+function swHariIni() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function swDaftarNama(list) {
+  var nm = list.map(function (n) { var s = swSiswa(n); return s ? '<li><b>' + esc(s.nama_siswa) + '</b> <span class="muted">· ' + esc(s.kelas_aktif) + ' · NIS ' + esc(s.nis || '-') + '</span></li>' : ''; }).join('');
+  return '<ul style="margin:4px 0 10px;padding-left:18px;font-size:13px;line-height:1.7;max-height:180px;overflow:auto">' + nm + '</ul>';
+}
+function swPindah(list) {
+  list = (list || []).filter(function (n) { var s = swSiswa(n); return s && ['Pindah', 'Keluar'].indexOf(s.status_siswa) < 0; });
+  if (!list.length) { toast('Pilih (centang) siswa aktif yang pindah terlebih dahulu.', 'bad'); return; }
+  if (S.dirty && Object.keys(S.swEdit || {}).length) { toast('Simpan dulu perubahan data siswa yang belum tersimpan.', 'bad'); return; }
+  var body = '<div class="muted text-[12.5px]">Siswa berikut akan ditandai keluar dari sekolah:</div>' + swDaftarNama(list) +
+    '<div class="grid sm:grid-cols-2 gap-x-3"><div class="f"><label>Status</label><select class="inp" id="sp-st">' + opsi([{ v: 'Pindah', l: 'Pindah sekolah' }, { v: 'Keluar', l: 'Keluar / mengundurkan diri' }], 'Pindah') + '</select></div>' +
+    '<div class="f"><label>Tanggal keluar</label><input type="date" class="inp" id="sp-tgl" value="' + swHariIni() + '"></div>' +
+    '<div class="f" style="grid-column:1/-1"><label>Sekolah tujuan / keterangan</label><input class="inp" id="sp-ket" maxlength="250" placeholder="mis. Pindah ke SMAN 1 Bandung (ikut orang tua)"></div></div>' +
+    '<div class="note mt-2" style="font-size:12.5px">Setelah diproses, siswa <b>hilang dari leger guru, leger &amp; rapor wali kelas, cover &amp; identitas, ekskul, BPI, dan peringkat</b>. Nilai yang sudah diisi tetap tersimpan sebagai arsip dan kembali muncul jika siswa diaktifkan lagi.<br>Bila sekolah perlu memberikan rapor/identitas kepada siswa yang pindah, <b>cetak dulu</b> sebelum memproses.</div>';
+  modal({
+    title: 'Proses siswa pindah / keluar', body: body, sticky: true,
+    actions: [{ label: 'Batal' }, {
+      label: ic('user-minus') + 'Proses ' + list.length + ' siswa', cls: 'sea', keep: true, onClick: function (root, close) {
+        var st = q('sp-st').value, tgl = q('sp-tgl').value, ket = q('sp-ket').value.trim();
+        if (!tgl) { toast('Isi tanggal keluar.', 'bad'); return; }
+        api('pindahkanSiswa', { nisn: list.join(','), status: st, tanggal: tgl, keterangan: ket }, { msg: 'Memproses siswa…' }).then(function (r) {
+          close(true); setDirty(false); toast(r.diproses + ' siswa ditandai ' + r.status + '. Sudah tidak tampil di leger & rapor.', 'ok'); segarkanBoot(); renderView();
+        }).catch(function () { });
+      }
+    }]
+  });
+}
+function swAktifkan(n) {
+  var s = swSiswa(n); if (!s) return;
+  konfirmasi('Aktifkan kembali', 'Aktifkan kembali <b>' + esc(s.nama_siswa) + '</b> di kelas <b>' + esc(s.kelas_aktif) + '</b>? Siswa akan muncul lagi di leger, rapor, dan identitas beserta nilai yang pernah diisi.', 'Aktifkan', 'sea').then(function (ok) {
+    if (!ok) return;
+    api('aktifkanSiswa', { nisn: n }, { msg: 'Mengaktifkan…' }).then(function (r) { toast(s.nama_siswa + ' aktif kembali di ' + r.kelas + '.', 'ok'); segarkanBoot(); renderView(); }).catch(function () { });
+  });
+}
+function swHapus(list) {
+  list = (list || []).filter(function (n) { var s = swSiswa(n); return s && ['Pindah', 'Keluar'].indexOf(s.status_siswa) >= 0; });
+  if (!list.length) { toast('Pilih (centang) siswa berstatus Pindah/Keluar yang akan dihapus.', 'bad'); return; }
+  tanyaTeks('Hapus permanen data siswa', 'Ketik HAPUS untuk konfirmasi', {
+    info: '<div class="note bad mb-2"><b>Tidak bisa dibatalkan.</b> Seluruh data siswa berikut akan dihapus dari database: data siswa, identitas, nilai semua mapel, leger wali kelas, ekskul, BPI, karakter, dan leger angkatan (semua semester).</div>' + swDaftarNama(list),
+    ok: 'Hapus permanen', gaya: 'bahaya'
+  }).then(function (v) {
+    if (v === null) return;
+    if (String(v).trim().toUpperCase() !== 'HAPUS') { toast('Konfirmasi tidak sesuai. Data tidak dihapus.', 'bad'); return; }
+    api('hapusSiswa', { nisn: list.join(','), konfirmasi: 'HAPUS' }, { msg: 'Menghapus data siswa…' }).then(function (r) { toast(r.dihapus + ' siswa dihapus permanen.', 'ok'); segarkanBoot(); renderView(); }).catch(function () { });
+  });
+}
 function swCari(v) { v = v.toLowerCase(); qa('#sw-tbl tbody tr').forEach(function (tr) { tr.style.display = tr.getAttribute('data-cari').indexOf(v) >= 0 ? '' : 'none'; }); }
 function swBulk() {
   var p = q('sw-bulk').value; if (!p) { toast('Pilih paket terlebih dahulu.', 'bad'); return; }
@@ -7926,7 +8093,10 @@ function pbPred(p) {
 function pbDes(v) { var n = U.round(v, 2); return Math.round(n) === n ? String(n) : fmtNum(n, 2); }
 function pbAngka(v, d) { var n = U.toNum(v); return n === null ? '' : fmtNum(U.round(n, d || 0), d || 0); }
 function pbKbd() { return ' <span class="kbd" style="background:rgba(255,255,255,.15);color:#fff;border-color:transparent">Ctrl S</span>'; }
-function pbUrutSiswa(a, b) { return U.kelasCompare(a.kelas, b.kelas) || String(a.nama_siswa).localeCompare(String(b.nama_siswa), 'id'); }
+/* Urutan siswa = administrasi sekolah: kelas, lalu NIS dari kecil ke besar (sama dengan DATA SISWA Excel) */
+var NIS_SISWA = {};
+function catatNis(list) { (list || []).forEach(function (x) { if (x && x.nisn && x.nis) NIS_SISWA[x.nisn] = x.nis; }); }
+function pbUrutSiswa(a, b) { return U.kelasCompare(a.kelas, b.kelas) || U.urutSiswa({ nis: a.nis || NIS_SISWA[a.nisn], nama_siswa: a.nama_siswa }, { nis: b.nis || NIS_SISWA[b.nisn], nama_siswa: b.nama_siswa }); }
 
 /* Navigasi sel (Enter/↓/↑, ←/→ di tepi) + tempel blok dari Excel/Sheets */
 function pbGrid(tbody, onSet) {
@@ -8102,7 +8272,7 @@ VIEWS['ekskul-nilai'] = {
 };
 function ekAuto(pr) { return pr ? U.deskripsiEkskul(pr, S.ek.ekskul, { ekskul: { deskripsi: S.ek.deskripsi } }) : ''; }
 function ekMuat(d) {
-  S.ek = d; S.ekHapus = [];
+  S.ek = d; S.ekHapus = []; catatNis(d.siswa);
   S.ekRows = d.rows.map(function (r) { var o = Object.assign({}, r); if (o.deskripsi && ['A', 'B', 'C', 'D'].some(function (k) { return o.deskripsi === ekAuto(k); })) o.deskripsi = ''; return o; });
 }
 function ekPilih(n) { go('ekskul-nilai', { ekskul: n }); }
@@ -8272,7 +8442,7 @@ VIEWS['bpi-nilai'] = {
 };
 function bpEd() { return !!S.user.is_bpi && S.bp.mentor_id === S.user.user_id; }
 function bpMuat(d) {
-  S.bp = d; S.bpHapus = [];
+  S.bp = d; S.bpHapus = []; catatNis(d.siswa);
   S.bpRows = d.rows.map(function (r) { var k = {}; PB_BSKL.forEach(function (s) { var c = (r.komp || {})[s.k] || {}; k[s.k] = { h: c.h === undefined ? '' : c.h, c: c.c === undefined ? '' : c.c, t: c.t === undefined ? '' : c.t }; }); return { nisn: r.nisn, nama_siswa: r.nama_siswa, kelas: r.kelas, kelompok: r.kelompok, catatan: r.catatan, terkunci: r.terkunci, komp: k }; });
 }
 function bpNilai(r) { var n = U.nilaiBpi(r.komp); var rata = n._lengkap ? U.round(n._rata, 2) : null; return { n: n, rata: rata, pred: rata === null ? '' : pbPredikat(U.round(rata, 0)) }; }
@@ -8784,10 +8954,10 @@ function idtTgl(v) {
 var IDT = (function () {
   function v(x) { x = String(x === null || x === undefined ? '' : x).trim(); return x ? esc(x) : '-'; }
   function nilai(r, k) {
-    if (k === 'ttl') { var t = [String(r.tempat_lahir || '').trim(), idtTgl(r.tanggal_lahir)].filter(Boolean).join(', '); return v(t); }
+    if (k === 'ttl') { var t = [U.teksIdentitas(r, 'tempat_lahir'), idtTgl(r.tanggal_lahir)].filter(Boolean).join(', '); return v(t); }
     if (k === 'nisn') return v(/^TMP-/.test(r.nisn) ? '' : r.nisn);
     if (k === 'diterima_tanggal') return v(idtTgl(r.diterima_tanggal));
-    return v(r[k]);
+    return v(U.teksIdentitas(r, k));   // nama siswa KAPITAL, isian lain huruf awal kapital
   }
   function tahun(d, tgl) { var m = String((U.tglIso ? U.tglIso(tgl) : tgl) || '').match(/^(\d{4})-/); if (m) return m[1]; var y = String(d.ta || '').slice(0, 4); return y || String(new Date().getFullYear()); }
   function logo() { return (window.LOGO_SEKOLAH && (LOGO_SEKOLAH.cover || LOGO_SEKOLAH.full)) || ''; }
@@ -8795,7 +8965,7 @@ var IDT = (function () {
   var CV_POS = { logo: 32.0, judul: 85.4, lblNama: 140.0, boxNama: 147.0, lblNisn: 168.1, boxNisn: 174.9, kaki1: 252.8, kaki2: 262.2, kaki3: 271.6 };
   function cvTop(k) { var dim = RAPOR.DIM[RAPOR.getPaper()] || RAPOR.DIM.A4; return (CV_POS[k] * dim.h / 297 - 12).toFixed(1) + 'mm'; }
   function cover(d, r, tglTtd) {
-    var nama = String(r.nama_lengkap || '');
+    var nama = U.teksIdentitas(r, 'nama_lengkap');
     var cap = '<svg class="cv-cap" viewBox="0 0 541 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><text x="0" y="34" textLength="541" lengthAdjust="spacingAndGlyphs" font-family="Arial Narrow, Arial, Helvetica, sans-serif" font-size="47" font-weight="400" fill="#000">YAYASAN KESATUAN PENDIDIKAN ISLAM</text></svg>';
     return '<div class="rapor-sheet rp-break rp-cv">' +
       '<div class="cv-logo" style="top:' + cvTop('logo') + '"><img src="' + logo() + '" alt="Logo Yayasan Kesatuan Pendidikan Islam">' + cap + '</div>' +
@@ -8856,7 +9026,7 @@ VIEWS['walas-identitas'] = {
             var x = r.identitas;
             return '<tr data-cari="' + attr((r.nama_siswa + ' ' + r.nisn + ' ' + r.nis).toLowerCase()) + '" data-n="' + attr(r.nisn) + '" style="cursor:pointer' + (r.nisn === S.idtPilih ? ';background:var(--sea-soft,rgba(46,127,109,.08))' : '') + '" onclick="idtPratinjau(\'' + attr(r.nisn) + '\')"><td class="c mono">' + (i + 1) + '</td>' +
               '<td style="font-weight:600;min-width:180px">' + esc(x.nama_lengkap || r.nama_siswa) + '<div class="mono muted text-[10.5px]">' + esc(r.nisn) + (r.nis ? ' · NIS ' + esc(r.nis) : '') + '</div></td>' +
-              '<td class="text-[12px]">' + esc([x.tempat_lahir, idtTgl(x.tanggal_lahir)].filter(Boolean).join(', ') || '–') + '</td>' +
+              '<td class="text-[12px]">' + esc([U.teksIdentitas(x, 'tempat_lahir'), idtTgl(x.tanggal_lahir)].filter(Boolean).join(', ') || '–') + '</td>' +
               '<td>' + (r.kurang.length ? '<span class="badge b-unlock" title="Belum terisi: ' + attr(r.kurang.join(', ')) + '">Kurang ' + r.kurang.length + '</span>' : '<span class="badge b-ok">Lengkap</span>') + '</td>' +
               '<td class="c" style="white-space:nowrap" onclick="event.stopPropagation()">' + (d.canEdit ? '<button class="ikon-btn" title="Ubah identitas" onclick="idtEdit(\'' + attr(r.nisn) + '\')">' + ic('pencil') + '</button>' : '') +
               '<button class="ikon-btn" title="Cetak cover siswa ini" onclick="idtCetak(\'cover\',\'' + attr(r.nisn) + '\')">' + ic('book') + '</button><button class="ikon-btn" title="Cetak identitas siswa ini" onclick="idtCetak(\'identitas\',\'' + attr(r.nisn) + '\')">' + ic('file-text') + '</button><button class="ikon-btn" title="Cetak cover + identitas siswa ini" onclick="idtCetak(\'semua\',\'' + attr(r.nisn) + '\')">' + ic('printer') + '</button></td></tr>';

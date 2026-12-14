@@ -660,7 +660,7 @@ var RaporCore = (function () {
     ['GEO', 'Geografi', 'Peminatan', 14, 'X,XI,XII', 'XI,XII'],
     ['MTL', 'Matematika Tingkat Lanjut', 'Peminatan', 15, 'XI,XII', 'XI,XII'],
     ['BIL', 'Bahasa Inggris Tingkat Lanjut', 'Peminatan', 16, 'XI,XII', 'XI,XII'],
-    ['INF', 'Informatika (Koding & Kecerdasan Artifisial)', 'Umum', 17, 'X,XI,XII', 'XII'],
+    ['INF', 'Informatika', 'Umum', 17, 'X,XI,XII', 'XII'],   // nama di rapor per jenjang: lihat MAPEL_JENJANG (X KKA · XI TIK · XII Informatika)
     ['BMR', 'Budaya Melayu Riau', 'Muatan Lokal', 18, 'X,XI,XII', ''],
     ['ARB', 'Bahasa Arab', 'Muatan Lokal', 19, 'X,XI,XII', ''],
     ['AQ', "Al Qur'an", 'Muatan Lokal', 20, 'X,XI,XII', '']
@@ -683,8 +683,16 @@ var RaporCore = (function () {
 
   /* Nama & kelompok mapel yang BERBEDA per jenjang (mapel_id tetap sama sehingga plotting & nilai tidak berubah).
    * Kelas XI: Informatika dicetak sebagai mapel TIK pada Kelompok Muatan Lokal. */
+  /* Satu mapel (kode sistem INF) dengan nama berbeda per jenjang — nilai lintas semester tetap tersambung:
+   *   X   → Koding dan Kecerdasan Artifisial (KKA)
+   *   XI  → Teknologi Informasi dan Komunikasi (TIK), kelompok Muatan Lokal
+   *   XII → Informatika (mapel pilihan) */
   var MAPEL_JENJANG = {
-    INF: { XI: { nama: 'Teknologi Informasi dan Komunikasi (TIK)', kode: 'TIK', kelompok: 'Muatan Lokal' } }
+    INF: {
+      X: { nama: 'Koding dan Kecerdasan Artifisial', kode: 'KKA', singkat: 'KKA' },
+      XI: { nama: 'Teknologi Informasi dan Komunikasi (TIK)', kode: 'TIK', kelompok: 'Muatan Lokal', singkat: 'TIK' },
+      XII: { nama: 'Informatika', kode: 'INF', singkat: 'Informatika' }
+    }
   };
   function mapelJenjang(m, jenjang) { var o = m && MAPEL_JENJANG[m.mapel_id]; return (o && o[jenjang]) || null; }
   function namaMapelDi(m, jenjang) { var o = mapelJenjang(m, jenjang); return o ? o.nama : (m ? m.nama_mapel : ''); }
@@ -700,7 +708,8 @@ var RaporCore = (function () {
     SOSIO: 'SOS', SOS: 'SOS', SOSIOLOGI: 'SOS', EKO: 'EKO', EKONOMI: 'EKO',
     SEJ: 'SEJ', SEJARAH: 'SEJ', GEO: 'GEO', GEOGRAFI: 'GEO',
     PJOK: 'PJOK', PJK: 'PJOK', PENJAS: 'PJOK',
-    TIK: 'INF', TIKKA: 'INF', INF: 'INF', INFORMATIKA: 'INF', KKA: 'INF',
+    TIK: 'INF', TIKKA: 'INF', INF: 'INF', INFORMATIKA: 'INF', KKA: 'INF', KODING: 'INF', KODINGKA: 'INF', KODINGDANKECERDASANARTIFISIAL: 'INF', KODINGKECERDASANARTIFISIAL: 'INF', KECERDASANARTIFISIAL: 'INF',
+    TEKNOLOGIINFORMASIDANKOMUNIKASI: 'INF', TEKNOLOGIINFORMASIKOMUNIKASI: 'INF', TEKNOLOGIINFORMASIDANKOMUNIKASITIK: 'INF', INFORMATIKAKODINGKECERDASANARTIFISIAL: 'INF',
     SENI: 'SENI', SBD: 'SENI', SBP: 'SENI', SENIBUDAYA: 'SENI',
     BMR: 'BMR', BDM: 'BMR', MELAYU: 'BMR', AQ: 'AQ', ALQURAN: 'AQ', QURAN: 'AQ',
     ARB: 'ARB', ARAB: 'ARB', BARAB: 'ARB', MATJUT: 'MTL', MTL: 'MTL', MATLAN: 'MTL',
@@ -1173,6 +1182,9 @@ var RaporCore = (function () {
     if (m.kelompok_mapel === 'Muatan Lokal') return 'Kelompok Muatan Lokal';
     return 'Kelompok Umum';
   }
+  /* daftar mapel pilihan untuk paket pk di jenjang j (null bila paket tidak dikenal) */
+  function paketMapel(cfg, j, pk) { pk = str(pk).toUpperCase().replace(/^PAKET\s*/, ''); var x = pk && cfg && cfg.paket && cfg.paket[j] && cfg.paket[j][pk]; return x ? x.slice(0) : null; }
+  function samaHimpunan(a, b) { a = listOf(a).map(upperClean).sort(); b = listOf(b).map(upperClean).sort(); return a.join(',') === b.join(','); }
   function studentPilihan(s, cfg) {
     var own = listOf(s.mapel_pilihan).map(function (x) { return MAPEL_ALIAS[upperClean(x)] || upperClean(x); });
     if (own.length) return own;
@@ -1764,6 +1776,23 @@ var RaporCore = (function () {
         return true;
       });
     }
+    /* Nama mapel INF per jenjang (dijalankan sekali): master "Informatika", plotting menyimpan nama sesuai jenjang */
+    var MAPEL_INF_VERSI_ = 'inf-kka-tik-informatika-2026-12';
+    function terapkanNamaInf_() {
+      if (cfg().mapel_inf_versi === MAPEL_INF_VERSI_) return null;
+      return locked(function () {
+        var c = cfg(); if (c.mapel_inf_versi === MAPEL_INF_VERSI_) return null;
+        var m = T('Master_Mapel_KKTP').filter(function (x) { return x.mapel_id === 'INF'; })[0];
+        if (m && /koding|kecerdasan/i.test(str(m.nama_mapel))) { var mm = clone(m); mm.nama_mapel = 'Informatika'; upsert('Master_Mapel_KKTP', [mm]); }
+        var mi = mapelById('INF');
+        var pl = T('Plotting_Mengajar_Fixed').filter(function (x) { return x.mapel_id === 'INF'; }).map(function (x) { var y = clone(x); y.nama_mapel = namaMapelDi(mi, jenjangOf(x.kelas)); return y; })
+          .filter(function (y, i) { return true; });
+        upsert('Plotting_Mengajar_Fixed', pl);
+        c.mapel_inf_versi = MAPEL_INF_VERSI_; saveCfg(c);
+        logAudit({ user_id: 'SISTEM', email_belajar_id: 'sistem', nama_lengkap: 'Sistem' }, 'NAMA_MAPEL_INF', 'Master_Mapel_KKTP', 'INF: X = Koding dan Kecerdasan Artifisial · XI = TIK · XII = Informatika; ' + pl.length + ' plotting diperbarui');
+        return true;
+      });
+    }
     var KEBIJAKAN_NILAI_ = 'kkm-75-78-80+rentang-jenjang';
     function terapkanKebijakanNilai_() {
       var c0 = cfg(); if (c0.kebijakan_nilai === KEBIJAKAN_NILAI_) return null;
@@ -1846,6 +1875,7 @@ var RaporCore = (function () {
       try { seedIdentitasAwal(); } catch (e) { /* tetap layani ping */ }
       try { terapkanKebijakanNilai_(); } catch (e) { /* tetap layani ping */ }
       try { terapkanKopResmi_(); } catch (e) { /* tetap layani ping */ }
+      try { terapkanNamaInf_(); } catch (e) { /* tetap layani ping */ }
       var c = cfg();
       var walasTaken = {};
       T('Data_Walas').forEach(function (w) { if (str(w.user_id) && userById(w.user_id)) walasTaken[w.kelas] = true; });
@@ -2055,7 +2085,9 @@ var RaporCore = (function () {
             angkatan: str(row.angkatan) || (prevS && prevS.angkatan) || angkatanFor(j, c.tahun_ajaran),
             status_siswa: str(row.status) || 'Aktif', nis: str(row.nis).replace(/\.0+$/, '') || (prevS ? prevS.nis : ''),
             jenis_kelamin: str(row.jk) || (prevS ? prevS.jenis_kelamin : ''),
-            paket: paket || (prevS ? prevS.paket : ''), mapel_pilihan: pil.length ? pil.join(',') : (prevS ? prevS.mapel_pilihan : ''),
+            paket: paket || (prevS ? prevS.paket : ''),
+            // mapel pilihan: dari file; bila kosong → mengikuti paket (paket baru selalu menimpa daftar lama)
+            mapel_pilihan: pil.length ? pil.join(',') : (paket && paketMapel(c, j, paket) ? paketMapel(c, j, paket).join(',') : (prevS ? prevS.mapel_pilihan : '')),
             nisn_sementara: temp ? 'TRUE' : 'FALSE'
           };
           if (j !== 'X' && s.paket && !(c.paket[j] && c.paket[j][s.paket]) && !s.mapel_pilihan) warn.push(lineNo + ' (' + nama + '): Paket "' + s.paket + '" tidak dikenal untuk jenjang ' + j + '.');
@@ -2271,8 +2303,17 @@ var RaporCore = (function () {
           var j = jenjangOf(kelas);
           var base = ex ? clone(ex) : { nisn: nisn, nisn_sementara: /^TMP-/.test(nisn) ? 'TRUE' : 'FALSE' };
           ['nama_siswa', 'status_siswa', 'nis', 'jenis_kelamin', 'angkatan'].forEach(function (k) { if (row[k] !== undefined) base[k] = str(row[k]); });
-          if (row.paket !== undefined) base.paket = str(row.paket).toUpperCase();
+          var paketLama = ex ? str(ex.paket).toUpperCase() : '', pilihanLama = ex ? str(ex.mapel_pilihan) : '';
+          if (row.paket !== undefined) base.paket = str(row.paket).toUpperCase().replace(/^PAKET\s*/, '');
           if (row.mapel_pilihan !== undefined) base.mapel_pilihan = listOf(row.mapel_pilihan).map(function (t) { return resolveMapel(t) || ''; }).filter(Boolean).join(',');
+          // Paket diganti → mapel pilihan OTOMATIS mengikuti paket baru (kecuali bersamaan diisi daftar khusus yang berbeda dari sebelumnya)
+          if (row.paket !== undefined && base.paket !== paketLama) {
+            var jPk = jenjangOf(normKelas(row.kelas_aktif !== undefined ? row.kelas_aktif : (ex ? ex.kelas_aktif : '')));
+            var daftar = paketMapel(c, jPk, base.paket);
+            var khusus = row.mapel_pilihan !== undefined && str(base.mapel_pilihan) && !samaHimpunan(base.mapel_pilihan, pilihanLama);
+            if (daftar && !khusus) base.mapel_pilihan = daftar.join(',');
+            else if (!base.paket && !khusus && samaHimpunan(pilihanLama, paketMapel(c, jPk, paketLama) || [])) base.mapel_pilihan = '';
+          }
           base.nama_siswa = str(base.nama_siswa).toUpperCase();
           if (!base.nama_siswa) fail('Nama siswa wajib diisi.');
           base.kelas_aktif = kelas; base.jenjang = j; base.fase = faseOf(j); base.kktp_min = c.kktp[j];
@@ -2283,7 +2324,8 @@ var RaporCore = (function () {
         });
         upsert('Siswa_dan_Kelas', out); upsert('Leger_Angkatan', angUpd);
         logAudit(u, 'UBAH_DATA_SISWA', 'Siswa_dan_Kelas', out.length + ' siswa diperbarui');
-        return { saved: out.length };
+        var ml = mapelList();
+        return { saved: out.length, rows: out.map(function (s) { return { nisn: s.nisn, paket: s.paket, mapel_pilihan: s.mapel_pilihan, jumlah_mapel: mapelForStudent(s, ml, c).length, tanpa_pilihan: s.jenjang !== 'X' && studentPilihan(s, c).length === 0 }; }) };
       });
     };
     /* ----- Siswa pindah / keluar ----- */
@@ -2498,8 +2540,17 @@ var RaporCore = (function () {
         }
         if (n.templates) LEVELS.forEach(function (l) { var t = str(n.templates[l]); if (t) { if (t.indexOf('[Judul Ajar]') < 0) fail('Pola kalimat ' + l + ' wajib memuat [Judul Ajar].'); c.templates[l] = t; } });
         if (n.sekolah) Object.keys(n.sekolah).forEach(function (k) { c.sekolah[k] = k === 'kop_logo' ? normKopLogo(n.sekolah[k]) : typeof n.sekolah[k] === 'boolean' ? n.sekolah[k] : str(n.sekolah[k]); });
-        if (n.paket) c.paket = n.paket;
+        var siswaPaket = [];
+        if (n.paket) {
+          var paketLamaCfg = clone(c.paket || {}); c.paket = n.paket;
+          // siswa yang mapel pilihannya sama dengan isi paket lama ikut diperbarui ke isi paket baru
+          T('Siswa_dan_Kelas').forEach(function (sw) {
+            var j = jenjangOf(sw.kelas_aktif), lama = paketMapel({ paket: paketLamaCfg }, j, sw.paket), baru = paketMapel(c, j, sw.paket);
+            if (lama && baru && str(sw.mapel_pilihan) && samaHimpunan(sw.mapel_pilihan, lama) && !samaHimpunan(lama, baru)) { var x = clone(sw); x.mapel_pilihan = baru.join(','); siswaPaket.push(x); }
+          });
+        }
         saveCfg(c);
+        if (siswaPaket.length) upsert('Siswa_dan_Kelas', siswaPaket);
         // hitung ulang hanya bila parameter penilaian berubah (identitas sekolah/paket tidak memicu hitung ulang → lebih cepat)
         var perlu = ['kktp', 'solo', 'max_karakter_komen', 'batas_turun', 'metode_nilai', 'pola_deskripsi', 'bobot_komponen', 'deskripsi_batas', 'deskripsi_rentang', 'deskripsi_rentang_jenjang', 'jumlah_unit_default', 'templates'].some(function (k) { return n[k] !== undefined; });
         // KKM & rentang predikat hanya mengubah keterangan (Tuntas/Belum Tuntas, predikat, deskripsi), bukan angka nilai →
@@ -2820,7 +2871,7 @@ var RaporCore = (function () {
       plots.forEach(function (pl) { taken[pl.mapel_id + '|' + pl.kelas] = { guru_id: pl.guru_id, nama_guru: pl.nama_guru, mine: pl.guru_id === u.user_id, has_nilai: !!nilaiByPlot[pl.plot_id], status: pl.status_kunci, is_fixed: isTrue(pl.is_fixed) }; });
       var me = userById(u.user_id);
       return {
-        mapel: mapelList().filter(function (m) { return str(m.status) !== 'Nonaktif'; }).map(function (m) { var ov = MAPEL_JENJANG[m.mapel_id]; return { mapel_id: m.mapel_id, kode_mapel: m.kode_mapel, nama_mapel: m.nama_mapel + (ov ? ' · ' + Object.keys(ov).map(function (jj) { return 'Kelas ' + jj + ': ' + ov[jj].kode; }).join(', ') : ''), jenjang_berlaku: m.jenjang_berlaku }; }),
+        mapel: mapelList().filter(function (m) { return str(m.status) !== 'Nonaktif'; }).map(function (m) { var ov = MAPEL_JENJANG[m.mapel_id]; return { mapel_id: m.mapel_id, kode_mapel: m.kode_mapel, nama_mapel: m.nama_mapel + (ov ? ' · ' + Object.keys(ov).map(function (jj) { return jj + ': ' + (ov[jj].singkat || ov[jj].kode); }).join(' · ') : ''), jenjang_berlaku: m.jenjang_berlaku }; }),
         kelas: kelasList(), jumlahSiswa: jumlahSiswaPerKelas(), taken: taken, status: str(me.plotting_fixed) || 'FALSE', catatan_revisi: str(me.catatan_revisi), period: period()
       };
     };
@@ -4077,7 +4128,7 @@ var RaporCore = (function () {
   return {
     VERSION: VERSION, SCHEMA: SCHEMA, TABLE_ORDER: TABLE_ORDER, SYSTEM_TABLES: SYSTEM_TABLES, KEYS: KEYS, ROLE: ROLE, ROLE_LABEL: ROLE_LABEL, EMAIL_RE: EMAIL_RE,
     LEVELS: LEVELS, PREDIKAT: PREDIKAT, KOMPONEN: KOMPONEN, KOMP_KEYS: KOMP_KEYS, BPI_SKL: BPI_SKL, BPI_KOMP: BPI_KOMP, KARAKTER_SKL: KARAKTER_SKL, KARAKTER_SKOR: KARAKTER_SKOR, DEFAULT_MAPEL: DEFAULT_MAPEL, DEFAULT_CONFIG: DEFAULT_CONFIG, MAPEL_ALIAS: MAPEL_ALIAS, MAPEL_JENJANG: MAPEL_JENJANG, IDENTITAS_KOLOM: IDENTITAS_KOLOM, UNIT_MAX: UNIT_MAX,
-    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, rapikanTeks: rapikanTeks, teksIdentitas: teksIdentitas, urutSiswa: urutSiswa, bandingNis: bandingNis, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
+    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, paketMapel: paketMapel, rapikanTeks: rapikanTeks, teksIdentitas: teksIdentitas, urutSiswa: urutSiswa, bandingNis: bandingNis, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
     sha256Hex: sha256Hex, hmacHex: hmacHex, hashPassword: hashPassword, checkPassword: checkPassword,
     defaultMapelRows: function () {
       var c = DEFAULT_CONFIG;
@@ -8094,8 +8145,8 @@ VIEWS.siswa = {
           var j = s.jenjang, pk = d.paket[j] ? Object.keys(d.paket[j]) : [];
           return '<tr data-n="' + attr(s.nisn) + '" data-cari="' + attr((s.nama_siswa + ' ' + s.nisn).toLowerCase()) + '"><td class="c"><input type="checkbox" class="pick"></td><td class="mono text-[12px]">' + esc(s.nisn) + (U.isTrue(s.nisn_sementara) ? ' <span class="badge b-unlock">sementara</span>' : '') + '</td><td><input class="inp sm" data-k="nama_siswa" value="' + attr(s.nama_siswa) + '" style="min-width:220px"></td><td><input class="inp sm mono" data-k="kelas_aktif" value="' + attr(s.kelas_aktif) + '" style="width:72px"></td><td class="mono text-[12px]">' + esc(s.angkatan) + '</td>' +
             '<td>' + (j === 'X' ? '<span class="muted">–</span>' : '<select class="inp sm" data-k="paket" style="width:auto"><option value="">—</option>' + opsi(pk, s.paket) + '</select>') + '</td>' +
-            '<td>' + (j === 'X' ? '<span class="muted text-[12px]">semua mapel</span>' : '<input class="inp sm mono" data-k="mapel_pilihan" value="' + attr(s.mapel_pilihan) + '" placeholder="ikut paket" style="width:170px">') + '</td>' +
-            '<td class="c mono">' + s.jumlah_mapel + (s.tanpa_pilihan ? ' <span class="badge b-unlock">!</span>' : '') + '</td>' + (keluarSw(s)
+            '<td>' + (j === 'X' ? '<span class="muted text-[12px]">semua mapel</span>' : '<input class="inp sm mono" data-k="mapel_pilihan" value="' + attr(s.mapel_pilihan) + '" placeholder="ikut paket" title="Otomatis mengikuti paket. Ubah manual hanya untuk kombinasi khusus, lalu Simpan." style="width:170px">') + '</td>' +
+            '<td class="c mono" data-jml>' + s.jumlah_mapel + (s.tanpa_pilihan ? ' <span class="badge b-unlock">!</span>' : '') + '</td>' + (keluarSw(s)
               ? '<td><span class="badge b-block">' + esc(s.status_siswa) + '</span><div class="muted text-[11.5px] mt-1">' + esc(s.tanggal_keluar ? U.tglPanjang(s.tanggal_keluar) : '') + (s.keterangan_keluar ? ' · ' + esc(s.keterangan_keluar) : '') + '</div></td>' +
                 '<td class="c" style="white-space:nowrap"><button class="ikon-btn" title="Aktifkan kembali" onclick="swAktifkan(\'' + attr(s.nisn) + '\')">' + ic('undo-2') + '</button><button class="ikon-btn" title="Hapus permanen" style="color:#b42318" onclick="swHapus([\'' + attr(s.nisn) + '\'])">' + ic('trash-2') + '</button></td>'
               : '<td><select class="inp sm" data-k="status_siswa" style="width:auto">' + opsi(['Aktif', 'Lulus'], s.status_siswa || 'Aktif') + '</select></td>' +
@@ -8103,7 +8154,11 @@ VIEWS.siswa = {
         }).join('') + (rows.length ? '' : '<tr><td colspan="10" class="c muted" style="padding:18px">' + (st === 'keluar' ? 'Belum ada siswa yang pindah / keluar.' : 'Tidak ada siswa.') + '</td></tr>') + '</tbody></table></div><div class="muted text-[11.5px] mt-2">Siswa yang ditandai <b>Pindah/Keluar</b> otomatis hilang dari leger, rapor, cover &amp; identitas, ekskul, BPI, dan peringkat. Nilainya tetap tersimpan sampai dihapus permanen. Kode mapel: ' + esc(S.boot.mapel.map(function (m) { return m.kode_mapel; }).join(', ')) + '. Kosongkan Mapel Pilihan agar mengikuti Paket.</div></div>';
       var tb = q('sw-tbl').querySelector('tbody');
       tb.addEventListener('input', function (e) { var t = e.target, k = t.getAttribute('data-k'); if (!k) return; var n = t.closest('tr').getAttribute('data-n'); (S.swEdit[n] = S.swEdit[n] || { nisn: n })[k] = t.value; setDirty(true); });
-      tb.addEventListener('change', function (e) { var t = e.target, k = t.getAttribute('data-k'); if (!k) return; var n = t.closest('tr').getAttribute('data-n'); (S.swEdit[n] = S.swEdit[n] || { nisn: n })[k] = t.value; setDirty(true); });
+      tb.addEventListener('change', function (e) {
+        var t = e.target, k = t.getAttribute('data-k'); if (!k) return; var n = t.closest('tr').getAttribute('data-n');
+        if (k === 'paket') { swGantiPaket([n], t.value); return; }   // paket → mapel pilihan otomatis & langsung tersimpan
+        (S.swEdit[n] = S.swEdit[n] || { nisn: n })[k] = t.value; setDirty(true);
+      });
       S.onSave = swSimpan;
     });
   }
@@ -8159,10 +8214,34 @@ function swHapus(list) {
 function swCari(v) { v = v.toLowerCase(); qa('#sw-tbl tbody tr').forEach(function (tr) { tr.style.display = tr.getAttribute('data-cari').indexOf(v) >= 0 ? '' : 'none'; }); }
 function swBulk() {
   var p = q('sw-bulk').value; if (!p) { toast('Pilih paket terlebih dahulu.', 'bad'); return; }
-  var n = 0;
-  qa('#sw-tbl tbody input.pick:checked').forEach(function (c) { var tr = c.closest('tr'); var sel = tr.querySelector('select[data-k="paket"]'); if (!sel) return; if (!qa('option', sel).some(function (o) { return o.value === p; })) return; sel.value = p; var nis = tr.getAttribute('data-n'); (S.swEdit[nis] = S.swEdit[nis] || { nisn: nis }).paket = p; n++; });
-  if (n) setDirty(true);
-  toast(n ? n + ' siswa diberi paket ' + p + '. Tekan Simpan.' : 'Tidak ada siswa yang cocok (paket harus sesuai jenjang).', n ? 'ok' : 'bad');
+  var list = [];
+  qa('#sw-tbl tbody input.pick:checked').forEach(function (c) { var tr = c.closest('tr'); var sel = tr.querySelector('select[data-k="paket"]'); if (!sel) return; if (!qa('option', sel).some(function (o) { return o.value === p; })) return; sel.value = p; list.push(tr.getAttribute('data-n')); });
+  if (!list.length) { toast('Tidak ada siswa yang cocok (paket harus sesuai jenjang).', 'bad'); return; }
+  swGantiPaket(list, p);
+}
+/* Ganti paket → mapel pilihan otomatis mengikuti isi paket, langsung disimpan ke database */
+function swGantiPaket(nisns, paket) {
+  var d = S.sw, rows = nisns.map(function (n) {
+    var e = S.swEdit[n] || { nisn: n }; delete S.swEdit[n];
+    var r = Object.assign({}, e, { nisn: n, paket: paket }); delete r.mapel_pilihan;   // biarkan server mengisi dari paket
+    var tr = document.querySelector('#sw-tbl tr[data-n="' + n + '"]'), s = swSiswa(n) || {};
+    var isi = paket && d.paket && d.paket[s.jenjang] && d.paket[s.jenjang][paket];
+    if (tr && isi) { var inp = tr.querySelector('input[data-k="mapel_pilihan"]'); if (inp) inp.value = isi.join(','); }
+    return r;
+  });
+  if (!Object.keys(S.swEdit).length) setDirty(false);
+  api('saveSiswa', { rows: rows }, { msg: 'Menyimpan paket…' }).then(function (res) {
+    (res.rows || []).forEach(function (x) {
+      var s = swSiswa(x.nisn); if (s) { s.paket = x.paket; s.mapel_pilihan = x.mapel_pilihan; s.jumlah_mapel = x.jumlah_mapel; s.tanpa_pilihan = x.tanpa_pilihan; }
+      var tr = document.querySelector('#sw-tbl tr[data-n="' + x.nisn + '"]'); if (!tr) return;
+      var inp = tr.querySelector('input[data-k="mapel_pilihan"]'); if (inp) inp.value = x.mapel_pilihan || '';
+      var sel = tr.querySelector('select[data-k="paket"]'); if (sel) sel.value = x.paket || '';
+      var jm = tr.querySelector('[data-jml]'); if (jm) jm.innerHTML = x.jumlah_mapel + (x.tanpa_pilihan ? ' <span class="badge b-unlock">!</span>' : '');
+      tr.style.transition = 'background .6s'; tr.style.background = 'rgba(16,122,87,.12)'; setTimeout(function () { tr.style.background = ''; }, 900);
+    });
+    var r0 = (res.rows || [])[0];
+    toast(res.saved === 1 && r0 ? 'Paket ' + (r0.paket || '—') + ' tersimpan · mapel pilihan: ' + (r0.mapel_pilihan || '(kosong)') : res.saved + ' siswa → paket ' + paket + ' · mapel pilihan otomatis diperbarui & tersimpan.', 'ok');
+  }).catch(function () { renderView(); });
 }
 function swSimpan() {
   var rows = Object.keys(S.swEdit).map(function (k) { return S.swEdit[k]; });

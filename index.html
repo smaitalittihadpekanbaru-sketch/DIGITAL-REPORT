@@ -3373,6 +3373,44 @@ var RaporCore = (function () {
       });
     };
     /* Waka/Admin: rekap prestasi semua siswa aktif periode berjalan (bahan template & impor) */
+    /* ===== KOKURIKULER — Waka Kurikulum/Admin (semua kelas) · Wali kelas (kelasnya, menu Data Non-Akademik) — satu kolom yang sama ===== */
+    var KOKUR_MAX = 400;
+    A.getKokurikulerSemua = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin.');
+      var per = period(), rec = {}, st = {};
+      T('Leger_Rapor_Walas').forEach(function (r) { if (r.tahun_ajaran === per.ta && r.semester === per.sem) rec[r.nisn] = r; });
+      var rows = activeStudents().slice(0).sort(urutDenganNis('kelas_aktif')).map(function (s) {
+        var r = rec[s.nisn], k = s.kelas_aktif; if (!st[k]) st[k] = kelasStatus(k);
+        return { nisn: s.nisn, nis: str(s.nis), nama_siswa: s.nama_siswa, kelas: k, kokurikuler: r ? str(r.kokurikuler) : '', status_rapor: st[k], diubah: r ? str(r.updated_at) : '' };
+      });
+      return { rows: rows, period: per, maks: KOKUR_MAX };
+    };
+    /* items: [{nisn, kokurikuler}] · kosong_abaikan=true (impor Excel / isi massal): teks kosong tidak mengubah data;
+     * false (edit tabel): teks kosong mengosongkan. Rapor kelas yang sudah disahkan dilewati. */
+    A.saveKokurikulerMassal = function (p) {
+      var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin.');
+      return locked(function () {
+        var per = period(), out = [], lewat = [], status = {}, sudah = {}, kosongkan = 0, abaikan = !!p.kosong_abaikan;
+        (p.items || []).forEach(function (it) {
+          var s = studentByNisn(normNisn(it.nisn));
+          if (!s || siswaKeluar(s)) { lewat.push({ nisn: it.nisn, nama: str(it.nama), alasan: 'siswa tidak aktif / tidak ditemukan' }); return; }
+          if (sudah[s.nisn]) { lewat.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas_aktif, alasan: 'baris ganda (dipakai baris pertama)' }); return; }
+          var t = str(it.kokurikuler).replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim();
+          if (!t && abaikan) return;
+          if (t.length > KOKUR_MAX) { lewat.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas_aktif, alasan: 'deskripsi ' + t.length + ' karakter (maks. ' + KOKUR_MAX + ')' }); return; }
+          var st = status[s.kelas_aktif] = status[s.kelas_aktif] || kelasStatus(s.kelas_aktif);
+          if (st === 'Approved') { lewat.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas_aktif, alasan: 'rapor kelas sudah disahkan' }); return; }
+          sudah[s.nisn] = 1;
+          var ex = simpanPrestasiSiswa_(per, s.nisn, s.kelas_aktif, s.nama_siswa, null, null);
+          if (str(ex.kokurikuler) === t) return;
+          ex.kokurikuler = t; if (!t) kosongkan++;
+          out.push(ex);
+        });
+        upsert('Leger_Rapor_Walas', out);
+        if (out.length) logAudit(u, 'SIMPAN_KOKURIKULER', 'Leger_Rapor_Walas', out.length + ' siswa' + (kosongkan ? ' (' + kosongkan + ' dikosongkan)' : '') + (p.sumber ? ' · ' + str(p.sumber).slice(0, 60) : '') + (lewat.length ? '; ' + lewat.length + ' dilewati' : ''));
+        return { disimpan: out.length, dikosongkan: kosongkan, lewat: lewat };
+      });
+    };
     A.getPrestasiSemua = function (p) {
       var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin.');
       var per = period(); var rec = {};
@@ -4921,11 +4959,11 @@ function cekDirty() { return S.dirty ? konfirmasi('Perubahan belum disimpan', 'A
 /* ---------------- Navigasi ---------------- */
 var VIEWS = {};
 var NAV = {
-  waka: [['Utama', ['beranda-waka']], ['Data Master', ['impor', 'siswa', 'datawalas', 'mapel']], ['Kontrol', ['kontrol', 'pengaturan', 'pengguna']], ['Leger & Rapor', ['monitoring', 'pembinaan', 'prestasi', 'leger-kelas', 'angkatan', 'unduhan', 'cetak', 'audit']]],
+  waka: [['Utama', ['beranda-waka']], ['Data Master', ['impor', 'siswa', 'datawalas', 'mapel']], ['Kontrol', ['kontrol', 'pengaturan', 'pengguna']], ['Leger & Rapor', ['monitoring', 'pembinaan', 'kokurikuler', 'prestasi', 'leger-kelas', 'angkatan', 'unduhan', 'cetak', 'audit']]],
   guru: [['Guru Mapel', ['beranda-guru', 'plotting', 'workspace', 'unduhan-guru']]],
   walas: [['Wali Kelas', ['beranda-walas', 'walas-mapel', 'walas-leger', 'walas-nonak', 'walas-prestasi', 'walas-identitas', 'walas-pembinaan', 'angkatan-perbaiki', 'cetak']]],
   kepsek: [['Kepala Sekolah', ['beranda-kepsek', 'pengesahan', 'monitoring', 'pembinaan']], ['Leger & Rapor', ['leger-kelas', 'angkatan', 'unduhan', 'cetak', 'audit']]],
-  admin: [['Admin Sistem', ['beranda-admin', 'admin-akun', 'admin-bk', 'admin-pengaturan', 'admin-galat', 'admin-integritas']], ['Data & Jejak', ['prestasi', 'angkatan-perbaiki', 'admin-cadangan', 'audit']]],
+  admin: [['Admin Sistem', ['beranda-admin', 'admin-akun', 'admin-bk', 'admin-pengaturan', 'admin-galat', 'admin-integritas']], ['Data & Jejak', ['kokurikuler', 'prestasi', 'angkatan-perbaiki', 'admin-cadangan', 'audit']]],
   ekskul: [['Pembina Ekskul', ['ekskul-nilai']]],
   bpi: [['Mentor BPI', ['bpi-nilai']]],
   bk: [['Guru BK', ['beranda-bk', 'pembinaan', 'leger-kelas', 'angkatan']]]
@@ -8031,6 +8069,129 @@ VIEWS.prestasi = {
     });
   }
 };
+/* =====================================================================
+ * KOKURIKULER — Waka Kurikulum/Admin (semua kelas) · Wali kelas mengisi di Data Non-Akademik (kolom yang sama)
+ * ===================================================================== */
+var KOK_CONTOH = 'Ananda {nama} menunjukkan perkembangan baik dalam kegiatan kokurikuler: aktif bekerja sama, bertanggung jawab menyelesaikan tugas proyek, dan mampu mempresentasikan hasil karya dengan percaya diri.';
+function kokNama(n) { var t = String(n || '').trim().toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); }); var p = t.split(/\s+/); return p.length > 2 ? p.slice(0, 2).join(' ') : t; }
+function kokIsi(tpl, r) { return String(tpl || '').replace(/\{nama\}/gi, kokNama(r.nama_siswa)).replace(/\{nama_lengkap\}/gi, String(r.nama_siswa || '')).replace(/\{kelas\}/gi, r.kelas); }
+function kokJenjang(k) { return String(k || '').split(' ')[0]; }
+function kokCocokTarget(r, tg) { return tg === '*' ? true : tg.indexOf('J:') === 0 ? kokJenjang(r.kelas) === tg.slice(2) : r.kelas === tg; }
+VIEWS.kokurikuler = {
+  title: 'Kokurikuler (Semua Kelas)', nav: 'Kokurikuler', icon: 'puzzle', modes: ['waka', 'admin'], kw: 'kokurikuler kokur projek p5 profil pelajar pancasila deskripsi impor excel semua kelas',
+  render: function (el, prm) {
+    return api('getKokurikulerSemua', {}, { silent: true }).then(function (d) {
+      S.kok = d; S.kokEdit = {};
+      var kelasAll = []; d.rows.forEach(function (r) { if (kelasAll.indexOf(r.kelas) < 0) kelasAll.push(r.kelas); });
+      var jenjang = []; kelasAll.forEach(function (k) { var j = kokJenjang(k); if (jenjang.indexOf(j) < 0) jenjang.push(j); });
+      var f = prm.kelas && kelasAll.indexOf(prm.kelas) >= 0 ? prm.kelas : kelasAll[0] || '';
+      var per = {}; d.rows.forEach(function (r) { per[r.kelas] = per[r.kelas] || [0, 0, r.status_rapor]; per[r.kelas][1]++; if (r.kokurikuler) per[r.kelas][0]++; });
+      var nIsi = d.rows.filter(function (r) { return r.kokurikuler; }).length;
+      var opsiTarget = [{ v: '*', l: 'Semua kelas (' + d.rows.length + ' siswa)' }].concat(jenjang.map(function (j) { return { v: 'J:' + j, l: 'Semua kelas ' + j }; })).concat(kelasAll.map(function (k) { return { v: k, l: 'Kelas ' + k + ' (' + per[k][0] + '/' + per[k][1] + ' terisi)' }; }));
+      var rows = d.rows.filter(function (r) { return r.kelas === f; }), kunci = per[f] && per[f][2] === 'Approved';
+      el.innerHTML = heroHtml({ icon: 'puzzle', eyebrow: d.period.ta + ' · ' + d.period.sem, title: 'Kokurikuler — Semua Kelas', sub: 'Deskripsi kokurikuler setiap siswa yang tampil di rapor halaman 2. Dapat diisi Waka Kurikulum di sini (massal, per siswa, atau satu Excel) dan oleh wali kelas di menu Data Non-Akademik — keduanya mengisi data yang sama.',
+        gates: [{ l: 'Siswa terisi', v: nIsi + '/' + d.rows.length, cls: nIsi < d.rows.length ? 'warn' : '' }, { l: 'Kelas lengkap', v: kelasAll.filter(function (k) { return per[k][0] === per[k][1]; }).length + '/' + kelasAll.length }, { l: 'Maks. karakter', v: d.maks }] }) +
+        cardHtml('Isi massal', 'Tulis satu deskripsi lalu terapkan ke semua kelas, satu jenjang, atau satu kelas. Gunakan <code>{nama}</code> untuk nama panggilan siswa (2 kata pertama), <code>{nama_lengkap}</code>, atau <code>{kelas}</code> — otomatis diganti per siswa.',
+          '<div class="grid sm:grid-cols-3 gap-3"><div class="f"><label>Terapkan ke</label><select class="inp" id="kok-target">' + opsi(opsiTarget, f) + '</select></div>' +
+          '<div class="f sm:col-span-2"><label>Cakupan</label><div class="flex gap-4 flex-wrap mt-1"><label class="cek"><input type="radio" name="kok-cak" value="kosong" checked> Hanya siswa yang <b>belum diisi</b></label><label class="cek"><input type="radio" name="kok-cak" value="semua"> <b>Timpa</b> semua siswa sasaran</label></div></div></div>' +
+          '<div class="f"><label>Deskripsi kokurikuler <span class="muted" id="kok-hit"></span></label><textarea class="inp" id="kok-tpl" rows="3" maxlength="' + d.maks + '" placeholder="' + attr(KOK_CONTOH) + '" oninput="kokHitung()"></textarea></div>' +
+          '<div class="flex gap-2 flex-wrap items-center"><button class="btn ghost sm" onclick="q(\'kok-tpl\').value=KOK_CONTOH;kokHitung()">' + ic('wand-sparkles') + 'Pakai contoh</button><span class="muted text-[12px]" id="kok-prev"></span><span class="flex-1"></span><button class="btn emas" id="kok-terap" onclick="kokTerapkan()">' + ic('check-check') + 'Terapkan & simpan</button></div>') +
+        '<div class="mt-4">' + cardHtml('Satu Excel untuk semua kelas', 'Kolom: NO · NIS · NISN · NAMA · KELAS · KOKURIKULER. Siswa dicocokkan NISN → NIS → nama. Sel kosong <b>tidak mengubah</b> data; deskripsi di file menggantikan deskripsi siswa tersebut. Kelas yang rapornya sudah disahkan dilewati.',
+          '<div class="flex gap-2 flex-wrap"><button class="btn ghost" onclick="kokUnduh(false)">' + ic('file-spreadsheet') + 'Unduh template (daftar siswa)</button><button class="btn ghost" onclick="kokUnduh(true)">' + ic('download') + 'Unduh rekap terisi</button>' +
+          '<label class="btn sea" style="cursor:pointer">' + ic('upload') + 'Impor Excel<input type="file" accept=".xlsx,.xls,.csv" hidden onchange="kokImpor(this.files[0]);this.value=\'\'"></label></div>') + '</div>' +
+        '<div class="mt-4">' + cardHtml('Per siswa', 'Pilih kelas, ubah deskripsi siswa, lalu tekan <b>Simpan perubahan</b>. Mengosongkan kotak berarti menghapus deskripsi siswa itu.',
+          '<div class="flex gap-2 flex-wrap items-center mb-3"><select class="inp sm" style="max-width:260px" id="kok-kelas" onchange="if(kokCekBuang())go(\'kokurikuler\',{kelas:this.value})">' + opsi(kelasAll.map(function (k) { return { v: k, l: k + ' · ' + per[k][0] + '/' + per[k][1] + ' terisi' + (per[k][2] === 'Approved' ? ' · disahkan' : '') }; }), f) + '</select>' +
+          (kunci ? '<span class="badge b-block">Rapor kelas sudah disahkan — tidak dapat diubah</span>' : '<span class="muted text-[12px]" id="kok-status">Belum ada perubahan.</span>') + '<span class="flex-1"></span>' +
+          (kunci ? '' : '<button class="btn sea" id="kok-simpan" onclick="kokSimpanTabel()" disabled>' + ic('save') + 'Simpan perubahan</button>') + '</div>' +
+          '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="kok-tbl"><thead><tr><th class="c">No</th><th style="min-width:200px">Nama Siswa</th><th>Deskripsi kokurikuler</th></tr></thead><tbody>' +
+          rows.map(function (r, i) { return '<tr data-nisn="' + attr(r.nisn) + '"><td class="c mono">' + (i + 1) + '</td><td style="font-weight:600">' + esc(r.nama_siswa) + '<div class="mono muted text-[10.5px]">NIS ' + esc(r.nis || '-') + '</div></td><td><textarea class="inp sm" rows="2" maxlength="' + d.maks + '" data-kok="' + attr(r.nisn) + '"' + (kunci ? ' disabled' : '') + ' placeholder="(belum diisi)">' + esc(r.kokurikuler) + '</textarea></td></tr>'; }).join('') +
+          '</tbody></table></div>') + '</div>';
+      var tb = q('kok-tbl'); if (tb && !kunci) tb.addEventListener('input', function (e) { var t = e.target; if (!t.hasAttribute('data-kok')) return; S.kokEdit[t.getAttribute('data-kok')] = t.value; var n = Object.keys(S.kokEdit).length; q('kok-status').textContent = n + ' siswa diubah — belum disimpan.'; q('kok-simpan').disabled = false; setDirty(true); });
+      kokHitung();
+    });
+  }
+};
+function kokCekBuang() { if (!S.kokEdit || !Object.keys(S.kokEdit).length) return true; if (confirm('Perubahan di kelas ini belum disimpan. Tinggalkan?')) { setDirty(false); return true; } q('kok-kelas').value = (S.kok.rows.filter(function (r) { return S.kokEdit[r.nisn] !== undefined; })[0] || {}).kelas || q('kok-kelas').value; return false; }
+function kokHitung() {
+  var t = q('kok-tpl'); if (!t) return; var v = t.value, r = (S.kok.rows.filter(function (x) { return kokCocokTarget(x, q('kok-target').value); })[0]) || S.kok.rows[0] || { nama_siswa: 'Ahmad Fauzan Rizki', kelas: 'X 1' };
+  q('kok-hit').textContent = '(' + v.length + '/' + S.kok.maks + ')';
+  q('kok-prev').innerHTML = v.trim() && /\{(nama|nama_lengkap|kelas)\}/i.test(v) ? 'Contoh hasil: <i>' + esc(kokIsi(v, r).slice(0, 140)) + (kokIsi(v, r).length > 140 ? '…' : '') + '</i>' : '';
+}
+function kokTerapkan() {
+  var tpl = q('kok-tpl').value.trim(), tg = q('kok-target').value, cak = (document.querySelector('input[name=kok-cak]:checked') || {}).value || 'kosong';
+  if (tpl.length < 5) { toast('Tulis deskripsi kokurikuler terlebih dahulu (minimal 5 karakter).', 'bad'); q('kok-tpl').focus(); return; }
+  var sasaran = S.kok.rows.filter(function (r) { return kokCocokTarget(r, tg) && r.status_rapor !== 'Approved' && (cak === 'semua' || !r.kokurikuler); });
+  var disahkan = S.kok.rows.filter(function (r) { return kokCocokTarget(r, tg) && r.status_rapor === 'Approved'; }).length;
+  if (!sasaran.length) { toast(cak === 'kosong' ? 'Semua siswa sasaran sudah terisi. Pilih "Timpa" bila ingin mengganti.' : 'Tidak ada siswa sasaran.', 'info'); return; }
+  var items = sasaran.map(function (r) { return { nisn: r.nisn, nama: r.nama_siswa, kokurikuler: kokIsi(tpl, r) }; });
+  var panjang = items.filter(function (x) { return x.kokurikuler.length > S.kok.maks; });
+  if (panjang.length) { toast(panjang.length + ' siswa melebihi ' + S.kok.maks + ' karakter setelah {nama} diganti — persingkat deskripsi.', 'bad'); return; }
+  var label = (q('kok-target').selectedOptions[0] || {}).textContent || tg;
+  konfirmasi('Terapkan kokurikuler?', 'Deskripsi akan disimpan untuk <b>' + items.length + ' siswa</b> (' + esc(label.replace(/\s*\(.*$/, '')) + ', ' + (cak === 'semua' ? '<b>menimpa</b> deskripsi yang sudah ada' : 'hanya yang belum diisi') + ').' + (disahkan ? '<br><span class="muted">' + disahkan + ' siswa di kelas yang sudah disahkan dilewati.</span>' : '') + '<div class="note mt-2" style="font-size:12.5px">' + esc(items[0].kokurikuler) + '</div>', 'Terapkan & simpan').then(function (ok) {
+    if (!ok) return;
+    api('saveKokurikulerMassal', { items: items, kosong_abaikan: true, sumber: 'Isi massal ' + label.replace(/\s*\(.*$/, '') }, { msg: 'Menyimpan kokurikuler…' }).then(function (r) {
+      toast(r.disimpan + ' siswa diperbarui' + (r.lewat.length ? ', ' + r.lewat.length + ' dilewati' : '') + '.', r.lewat.length ? 'info' : 'ok'); setDirty(false);
+      go('kokurikuler', { kelas: tg.indexOf('J:') === 0 || tg === '*' ? q('kok-kelas').value : tg });
+    }).catch(function () { });
+  });
+}
+function kokSimpanTabel() {
+  var ed = S.kokEdit || {}, ids = Object.keys(ed); if (!ids.length) return;
+  var panjang = ids.filter(function (n) { return String(ed[n]).trim().length > S.kok.maks; });
+  if (panjang.length) { toast('Deskripsi maksimal ' + S.kok.maks + ' karakter.', 'bad'); return; }
+  api('saveKokurikulerMassal', { items: ids.map(function (n) { return { nisn: n, kokurikuler: ed[n] }; }), kosong_abaikan: false, sumber: 'Edit per siswa ' + q('kok-kelas').value }, { msg: 'Menyimpan kokurikuler…' }).then(function (r) {
+    setDirty(false); toast(r.disimpan + ' siswa tersimpan' + (r.dikosongkan ? ' (' + r.dikosongkan + ' dikosongkan)' : '') + (r.lewat.length ? ', ' + r.lewat.length + ' dilewati' : '') + '.', r.lewat.length ? 'info' : 'ok');
+    go('kokurikuler', { kelas: q('kok-kelas').value });
+  }).catch(function () { });
+}
+function kokSheet(X, rows, judul, sub) {
+  var ST = X._ST, sh = new X._Sheet();
+  sh.width([5, 13, 13, 32, 8, 90]);
+  sh.v(0, 1, judul, ST.title); sh.v(0, 2, sub, ST.sub);
+  sh.v(0, 3, 'Isi kolom KOKURIKULER (maks. ' + S.kok.maks + ' karakter per siswa). Sel KOSONG tidak mengubah data yang sudah ada. Jangan mengubah kolom NISN.', ST.note);
+  ['NO', 'NIS', 'NISN', 'NAMA', 'KELAS', 'KOKURIKULER'].forEach(function (h, c) { sh.v(c, 4, h, ST.head); });
+  rows.forEach(function (r, i) { var rr = 5 + i; sh.v(0, rr, i + 1, ST.n); sh.v(1, rr, String(r.nis || ''), ST.c); sh.v(2, rr, String(r.nisn), ST.c); sh.v(3, rr, r.nama_siswa, ST.t); sh.v(4, rr, r.kelas, ST.c); sh.v(5, rr, r.kokurikuler || '', ST.inp); });
+  return sh.done();
+}
+function kokUnduh(isi) {
+  var d = S.kok, X = XL, b = new X._Book(), sk = S.boot.config.sekolah;
+  b.add('KOKURIKULER', kokSheet(X, d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, kokurikuler: isi ? r.kokurikuler : '' }; }), 'KOKURIKULER SISWA — SEMUA KELAS', String(sk.nama || '') + ' · Semester ' + d.period.sem + ' ' + d.period.ta));
+  X._simpan(b, (isi ? 'Rekap_Kokurikuler' : 'Template_Kokurikuler') + '_Semua_Kelas_' + semTag(d.period.ta, d.period.sem) + '.xlsx', { kategori: 'Rekap', ta: d.period.ta, sem: d.period.sem });
+}
+function kokBaca(aoa) {
+  var hn = -1; for (var i = 0; i < Math.min(aoa.length, 15); i++) { var r = (aoa[i] || []).map(function (c) { return String(c || '').toLowerCase().replace(/[^a-z]/g, ''); }); if (r.indexOf('kokurikuler') >= 0 && (r.indexOf('nama') >= 0 || r.indexOf('nisn') >= 0)) { hn = i; break; } }
+  if (hn < 0) return null;
+  var cK = pbKolom(aoa, hn, hn, ['kokurikuler', 'deskripsikokurikuler']), cN = pbKolom(aoa, hn, hn, ['nama', 'namasiswa', 'namapesertadidik']), cS = pbKolom(aoa, hn, hn, ['nis']), cI = pbKolom(aoa, hn, hn, ['nisn']), cL = pbKolom(aoa, hn, hn, ['kelas']);
+  if (cS === cI) cS = -1;
+  var out = []; aoa.slice(hn + 1).forEach(function (row) { var nama = pbSel(row, cN); if (!nama && !pbSel(row, cI)) return; out.push({ nisn: pbSel(row, cI), nis: pbSel(row, cS), nama: nama, kelas: pbSel(row, cL), kokurikuler: pbSel(row, cK) }); });
+  return out;
+}
+function kokImpor(file) {
+  if (!file) return;
+  XL.bacaFile(file).then(function (wb) { var all = []; wb.SheetNames.forEach(function (nm) { var d = kokBaca(XL.aoa(wb.Sheets[nm])); if (d) all = all.concat(d); }); return all; }).then(function (all) {
+    if (!all.length) throw new Error('Format tidak dikenali. Gunakan template Kokurikuler (kolom NAMA, NISN, KOKURIKULER).');
+    var d = S.kok, cocok = pbPencocok(d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas }; }));
+    var items = [], gagal = [], dobel = {}, panjang = [];
+    all.forEach(function (x) {
+      if (!String(x.kokurikuler || '').trim()) return;
+      var s = cocok({ nisn: x.nisn, nis: x.nis, nama: x.nama, kelas: x.kelas }); if (!s) { gagal.push(x.nama + (x.kelas ? ' (' + x.kelas + ')' : '')); return; }
+      if (dobel[s.nisn]) return; dobel[s.nisn] = 1;
+      var t = String(x.kokurikuler).trim(); if (t.length > d.maks) { panjang.push(s.nama_siswa + ' (' + s.kelas + '): ' + t.length + ' karakter'); return; }
+      items.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas, kokurikuler: t });
+    });
+    var lapP = panjang.length ? '<div class="note bad mt-2"><b>' + panjang.length + ' deskripsi melebihi ' + d.maks + ' karakter</b> dan tidak diimpor:<br>' + panjang.slice(0, 15).map(esc).join('<br>') + '</div>' : '';
+    if (!items.length) { pbLaporImpor('Impor kokurikuler', '<div class="note bad">Tidak ada baris berisi deskripsi kokurikuler yang cocok dengan siswa.</div>' + lapP, gagal); return; }
+    var kls = {}; items.forEach(function (x) { kls[x.kelas] = 1; });
+    return konfirmasi('Impor kokurikuler ' + items.length + ' siswa?', '<b>' + items.length + ' siswa</b> dari <b>' + Object.keys(kls).length + ' kelas</b> akan diperbarui (deskripsi di file menggantikan deskripsi lama siswa tersebut). Sel kosong tidak mengubah data.' + (gagal.length ? '<br><span style="color:var(--alert)">' + gagal.length + ' baris tidak cocok dengan siswa aktif.</span>' : '') + (panjang.length ? '<br><span style="color:var(--alert)">' + panjang.length + ' baris terlalu panjang dilewati.</span>' : ''), 'Impor sekarang').then(function (ok) {
+      if (!ok) return;
+      return api('saveKokurikulerMassal', { items: items, kosong_abaikan: true, sumber: 'Impor Excel ' + file.name }, { msg: 'Menyimpan kokurikuler…' }).then(function (r) {
+        setDirty(false); renderView();
+        pbLaporImpor('Hasil impor kokurikuler', '<div class="note ' + (r.lewat.length ? 'warn' : 'ok') + '"><b>' + r.disimpan + ' siswa diperbarui</b>' + (items.length - r.disimpan - r.lewat.length > 0 ? ' · ' + (items.length - r.disimpan - r.lewat.length) + ' siswa isinya sudah sama (tidak berubah)' : '') + ' · file berisi ' + items.length + ' siswa dari ' + Object.keys(kls).length + ' kelas.</div>' +
+          (r.lewat.length ? '<div class="note bad mt-2"><b>' + r.lewat.length + ' siswa dilewati:</b><br>' + r.lewat.slice(0, 20).map(function (l) { return esc((l.nama || l.nisn) + (l.kelas ? ' (' + l.kelas + ')' : '') + ' — ' + l.alasan); }).join('<br>') + '</div>' : '') + lapP, gagal);
+      });
+    });
+  }).catch(function (e) { if (e && !e.server) tampilError(e); });
+}
 function presUnduhSemua(isi) {
   var d = S.prs, X = XL, b = new X._Book(), sk = S.boot.config.sekolah;
   b.add('PRESTASI', presSheet(X, d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, prestasi: isi ? r.prestasi : [] }; }), 'PRESTASI SISWA — SEMUA KELAS', String(sk.nama || '') + ' · Semester ' + d.period.sem + ' ' + d.period.ta, true));
@@ -8204,7 +8365,7 @@ VIEWS['walas-nonak'] = {
 };
 function wnGambar(el) {
   var d = S.kd, ed = d.canEdit, gen = d.snap.sem === 'Genap', mx = d.max_catatan;
-  el.innerHTML = heroHtml({ icon: 'notebook-pen', eyebrow: 'Kelas ' + d.snap.kelas + ' · ' + d.snap.sem + ' ' + d.snap.ta, title: 'Data Non-Akademik', sub: 'Absensi, kokurikuler, ekstrakurikuler, prestasi, catatan motivasi (maks. ' + mx + ' karakter)' + (gen ? ', dan keputusan kenaikan/kelulusan.' : '. Keputusan kenaikan diisi pada semester Genap.') }) + statusRaporBanner(d) +
+  el.innerHTML = heroHtml({ icon: 'notebook-pen', eyebrow: 'Kelas ' + d.snap.kelas + ' · ' + d.snap.sem + ' ' + d.snap.ta, title: 'Data Non-Akademik', sub: 'Kokurikuler juga dapat diisi Waka Kurikulum (isian terbaru dari siapa pun yang tampil di sini). Absensi, kokurikuler, ekstrakurikuler, prestasi, catatan motivasi (maks. ' + mx + ' karakter)' + (gen ? ', dan keputusan kenaikan/kelulusan.' : '. Keputusan kenaikan diisi pada semester Genap.') }) + statusRaporBanner(d) +
     '<div class="card"><div class="flex gap-2 flex-wrap items-center">' +
     (ed ? '<button class="btn sea" onclick="simpanWalas()">' + ic('save') + 'Simpan <span class="kbd" style="background:rgba(255,255,255,.15);color:#fff;border-color:transparent">Ctrl S</span></button>' +
       '<button class="btn ghost sm" onclick="wnBantu(\'sia\')">' + ic('wand-sparkles') + 'Isi S/I/A kosong = 0</button><button class="btn ghost sm" onclick="wnBantu(\'catatan\')">' + ic('message-square-quote') + 'Catatan otomatis (yang kosong)</button><button class="btn ghost sm" onclick="wnBantu(\'kokur\')">' + ic('copy') + 'Kokurikuler untuk semua</button><button class="btn ghost sm" onclick="wnBantu(\'eks\')">' + ic('trophy') + 'Ekskul untuk semua</button>' : '<span class="muted text-[13px]">Data terkunci (status ' + esc(d.snap.status) + ').</span>') +

@@ -449,6 +449,10 @@ html[data-tema="malam"] .preview-wrap{background:#1B2A24}
 .rp-sign td{vertical-align:top;text-align:center;border:none;padding:0 4px}
 .rp-qr img{width:22mm;height:22mm}
 .rp-foot{margin-top:8px;font-size:7.5pt;text-align:right;color:#374151}
+/* penanda halaman sebagai FOOTER: lembar setinggi area cetak kertas, footer di dasar (tidak menempel di bawah tanda tangan) */
+.rapor-sheet.rp-fp{min-height:calc(var(--paper-h) - 24mm - 3mm);padding-bottom:6mm}
+.rapor-sheet.rp-fp>.rp-foot{position:absolute;left:0;right:0;bottom:0;margin:0;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-foot.kiri{text-align:left}.rp-foot.tengah{text-align:center}.rp-foot.kanan{text-align:right}
 .rp-watermark{position:absolute;top:38%;left:4%;width:92%;text-align:center;font-size:60pt;font-weight:bold;transform:rotate(-28deg);pointer-events:none;z-index:5}
 .rapor-sheet .rp-watermark,.rapor-sheet .rp-watermark *{color:rgba(220,38,38,.14)!important}
 .rp-break{page-break-after:always;break-after:page}
@@ -788,6 +792,8 @@ var RaporCore = (function () {
       kepsek: 'Ervan Indriyanto Wibowo, S.Si',
       nip_kepsek: '',
       tampil_nip_ttd: true, // false = NIP/NUPTK/NIY tidak dicetak di bawah tanda tangan wali kelas & kepala sekolah
+      footer_isi: 'lengkap',   // penanda halaman rapor: 'lengkap' (Nama · Kelas · Semester TA · Halaman n) | 'halaman' (Halaman n) | 'tidak'
+      footer_posisi: 'kanan',  // posisi penanda halaman di dasar kertas: 'kiri' | 'tengah' | 'kanan'
       tanggal_rapor: '',
       tampilkan_kop: true,
       cetak_bpi_karakter: true, // halaman 3 rapor: Nilai BPI & Karakter
@@ -2595,6 +2601,8 @@ var RaporCore = (function () {
         }
         if (n.templates) LEVELS.forEach(function (l) { var t = str(n.templates[l]); if (t) { if (t.indexOf('[Judul Ajar]') < 0) fail('Pola kalimat ' + l + ' wajib memuat [Judul Ajar].'); c.templates[l] = t; } });
         if (n.sekolah) Object.keys(n.sekolah).forEach(function (k) { c.sekolah[k] = k === 'kop_logo' ? normKopLogo(n.sekolah[k]) : typeof n.sekolah[k] === 'boolean' ? n.sekolah[k] : str(n.sekolah[k]); });
+        if (n.sekolah && n.sekolah.footer_isi !== undefined && ['lengkap', 'halaman', 'tidak'].indexOf(c.sekolah.footer_isi) < 0) fail('Isi penanda halaman tidak valid.');
+        if (n.sekolah && n.sekolah.footer_posisi !== undefined && ['kiri', 'tengah', 'kanan'].indexOf(c.sekolah.footer_posisi) < 0) fail('Posisi penanda halaman tidak valid.');
         var siswaPaket = [];
         if (n.paket) {
           var paketLamaCfg = clone(c.paket || {}); c.paket = n.paket;
@@ -6333,6 +6341,12 @@ var RAPOR = (function () {
   function taLabel(d) { return String(d.ta || '').replace('/', '-'); }
   /* NIP/NUPTK di bawah tanda tangan dapat dimatikan di Pengaturan */
   function nipOn(sk) { return !(sk && (sk.tampil_nip_ttd === false || String(sk.tampil_nip_ttd) === 'false')); }
+  /* penanda halaman (footer) — diatur di Pengaturan: isi lengkap / halaman saja / tidak, posisi kiri / tengah / kanan */
+  function footIsi(sk) { var v = String((sk && sk.footer_isi) || 'lengkap'); return ['lengkap', 'halaman', 'tidak'].indexOf(v) >= 0 ? v : 'lengkap'; }
+  function footPos(sk) { var v = String((sk && sk.footer_posisi) || 'kanan'); return ['kiri', 'tengah', 'kanan'].indexOf(v) >= 0 ? v : 'kanan'; }
+  function footTeks(sk, nama, kelas, semTa, n) { var isi = footIsi(sk); return isi === 'tidak' ? '' : isi === 'halaman' ? 'Halaman ' + n : nama + ' · ' + kelas + ' · ' + semTa + ' · Halaman ' + n; }
+  function footHtml(d, st, n) { var t = footTeks(d.sekolah, st.nama, d.kelas, d.sem + ' ' + d.ta, n); return t ? '<div class="rp-foot ' + footPos(d.sekolah) + '">' + esc(t) + '</div>' : ''; }
+  function clsFoot(d) { return footIsi(d.sekolah) === 'tidak' ? '' : ' rp-fp'; }
   /* Opsi kop per perangkat: 'kop' = cetak kop digital; 'polos' = kertas sudah berkop/berlatar sekolah → sisakan ruang kosong di atas;
      'tanpa' = tanpa kop dan tanpa ruang, rapor langsung dimulai dari judul LAPORAN HASIL BELAJAR */
   var KOP_KEY = 'rapor_kop_v1';
@@ -6406,10 +6420,10 @@ var RAPOR = (function () {
     }).join('');
     var kp = getKop(d.sekolah);
     // tata letak padat: kertas A4, atau mode polos dengan ruang kop besar agar 1 siswa tetap 2 halaman
-    var cls = 'rapor-sheet rp-break' + (paper === 'A4' || (kp.mode === 'polos' && kp.ruang > 25) ? ' a4' : '');
+    var cls = 'rapor-sheet rp-break' + (paper === 'A4' || (kp.mode === 'polos' && kp.ruang > 25) ? ' a4' : '') + clsFoot(d);
     var p1 = '<div class="' + cls + '">' + wm + atas(d.sekolah, 1) + '<div class="rp-title">LAPORAN HASIL BELAJAR</div>' + identitas(d, st) +
       '<table class="rp-grid" style="margin-top:8px"><thead><tr><th style="width:6%">No.</th><th style="width:27%">Mata Pelajaran</th><th style="width:11%">Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead><tbody>' + body + '</tbody></table>' +
-      '<div class="rp-foot">' + e(st.nama) + ' · ' + e(d.kelas) + ' · ' + e(d.sem + ' ' + d.ta) + ' · Halaman 1</div></div>';
+      footHtml(d, st, 1) + '</div>';
     var rc = st.rec || {};
     var eks = (rc.ekskul || []).slice(0); while (eks.length < 2) eks.push({ nama: '', predikat: '', ket: '' });
     var pres = (rc.prestasi || []).slice(0); while (pres.length < 2) pres.push({ nama: '', ket: '' });
@@ -6443,7 +6457,7 @@ var RAPOR = (function () {
       '<tr><td colspan="3" style="padding-top:10px">Mengetahui,<br>Kepala Sekolah,</td></tr>' +
       '<tr><td colspan="3" class="rp-qr" style="padding:4px 0">' + qr + '</td></tr>' +
       '<tr><td colspan="3"><b><u>' + e(d.sekolah.kepsek) + '</u></b>' + (nipOn(d.sekolah) && d.sekolah.nip_kepsek ? '<br>NIY. ' + e(d.sekolah.nip_kepsek) : '') + (ttdKet ? '<div style="font-size:7.5pt;margin-top:2px">' + ttdKet + '</div>' : '') + '</td></tr></table>' +
-      '<div class="rp-foot">' + e(st.nama) + ' · ' + e(d.kelas) + ' · ' + e(d.sem + ' ' + d.ta) + ' · Halaman 2</div></div>';
+      footHtml(d, st, 2) + '</div>';
     return p1 + p2 + (d.cetakBpiKarakter ? lembar3(d, st, cls, wm) : '');
   }
   /* Halaman 3: Penerapan Karakter (rata-rata seluruh guru mapel) & Bina Pribadi Islam (Mentor BPI) */
@@ -6467,7 +6481,7 @@ var RAPOR = (function () {
       '<table class="rp-sign" style="margin-top:14px"><tr><td style="width:40%"><br>Mentor BPI,</td><td style="width:20%"></td><td style="width:40%">' + e(tanggal(d, st)) + '<br>Wali Kelas,</td></tr>' +
       '<tr><td style="height:58px"></td><td></td><td></td></tr>' +
       '<tr><td><b><u>' + e((bp && bp.mentor) || '.......................................') + '</u></b></td><td></td><td><b><u>' + e((d.walas && d.walas.nama) || '.......................................') + '</u></b>' + (nipOn(d.sekolah) && d.walas && d.walas.nip ? '<br>NIP/NUPTK. ' + e(d.walas.nip) : '') + '</td></tr></table>' +
-      '<div class="rp-foot">' + e(st.nama) + ' · ' + e(d.kelas) + ' · ' + e(d.sem + ' ' + d.ta) + ' · Halaman 3</div></div>';
+      footHtml(d, st, 3) + '</div>';
   }
   function html(d, nisnList) {
     var list = d.students.filter(function (s) { return !nisnList || nisnList.indexOf(s.nisn) >= 0; });
@@ -6513,7 +6527,7 @@ var RAPOR = (function () {
       }, 30);
     });
   }
-  return { setPaper: setPaper, getPaper: function () { return paper; }, kopHtml: kop, kopTata: kopTata, judulKop: judulKop, semLabel: semLabel, taLabel: taLabel, nipOn: nipOn, getKop: getKop, setKop: setKop, getTtd: getTtd, setTtd: setTtd, html: html, cetak: cetak, pdf: pdf, pdfDanBase64: pdfDanBase64, DIM: DIM, qrData: qrData, tanggal: tanggal };
+  return { setPaper: setPaper, getPaper: function () { return paper; }, kopHtml: kop, kopTata: kopTata, judulKop: judulKop, semLabel: semLabel, taLabel: taLabel, nipOn: nipOn, footIsi: footIsi, footPos: footPos, footTeks: footTeks, getKop: getKop, setKop: setKop, getTtd: getTtd, setTtd: setTtd, html: html, cetak: cetak, pdf: pdf, pdfDanBase64: pdfDanBase64, DIM: DIM, qrData: qrData, tanggal: tanggal };
 })();
 
 /* ---------------- Data contoh (template & demo lokal) ---------------- */
@@ -6829,10 +6843,12 @@ var RAPOR_PDF = (function () {
         doc.setFont('helvetica', 'normal'); if (RAPOR.nipOn(d.sekolah) && d.walas && d.walas.nip) doc.text('NIP/NUPTK. ' + t(d.walas.nip), xR3, y + 4.2, { align: 'center' });
       }
       /* nomor halaman per siswa */
-      var akhir = doc.getNumberOfPages(), mulai = idx === 0 ? 1 : awal;
+      var akhir = doc.getNumberOfPages(), mulai = idx === 0 ? 1 : awal, fPos = RAPOR.footPos(d.sekolah);
+      var fX = fPos === 'kiri' ? M : fPos === 'tengah' ? W / 2 : W - M, fAl = fPos === 'kiri' ? 'left' : fPos === 'tengah' ? 'center' : 'right';
       for (var pg = mulai; pg <= akhir; pg++) {
+        var fT = RAPOR.footTeks(d.sekolah, st.nama, d.kelas, d.sem + ' ' + d.ta, pg - mulai + 1); if (!fT) continue;
         doc.setPage(pg); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(55, 65, 81);
-        doc.text(t(st.nama + ' · ' + d.kelas + ' · ' + d.sem + ' ' + d.ta + ' · Halaman ' + (pg - mulai + 1)), W - M, H - 6, { align: 'right' });
+        doc.text(t(fT), fX, H - 6, { align: fAl });
         doc.setTextColor(0, 0, 0);
       }
       doc.setPage(akhir);
@@ -8846,8 +8862,12 @@ VIEWS.pengaturan = {
         '<div class="mt-3"><button class="btn sea" onclick="simpanKonfig()">' + ic('save') + 'Simpan KKTP, SOLO & Batas</button></div>') +
       kartuMetodeHtml(c) + kartuPembinaanHtml() +
       cardHtml('Paket mapel pilihan', 'Daftar kode mapel per paket (dipisah koma).', '<div class="grid sm:grid-cols-2 gap-3">' + ['XI', 'XII'].map(function (j) { return Object.keys(c.paket[j] || {}).map(function (p) { return '<div class="f"><label>Kelas ' + j + ' · Paket ' + p + '</label><input class="inp mono" data-pk="' + j + '|' + p + '" value="' + attr((c.paket[j][p] || []).join(',')) + '"></div>'; }).join(''); }).join('') + '</div><button class="btn sea" onclick="simpanPaket()">' + ic('save') + 'Simpan Paket</button>') +
-      cardHtml('Identitas sekolah & kop rapor', '', '<div class="grid sm:grid-cols-2 gap-x-3">' + [['nama', 'Nama sekolah'], ['yayasan', 'Kop baris 1 (yayasan)'], ['kop_judul', 'Kop baris 2 (nama sekolah lengkap)'], ['alamat1', 'Alamat (bagian 1)'], ['alamat2', 'Alamat (bagian 2)'], ['kota', 'Kota (tanda tangan)'], ['kepsek', 'Nama Kepala Sekolah'], ['nip_kepsek', 'NIP/NIY Kepala Sekolah'], ['tanggal_rapor', 'Tanggal rapor (YYYY-MM-DD)'], ['tanggal_identitas', 'Tanggal halaman Identitas Peserta Didik & tahun cover']].map(function (x) { return '<div class="f"><label>' + x[1] + '</label><input class="inp" data-sk="' + x[0] + '" value="' + attr(sk[x[0]]) + '"' + (x[0] === 'tanggal_rapor' || x[0] === 'tanggal_identitas' ? ' type="date"' : '') + '></div>'; }).join('') + '</div><label class="cek mb-2"><input type="checkbox" id="sk-nip" ' + (sk.tampil_nip_ttd === false || String(sk.tampil_nip_ttd) === 'false' ? '' : 'checked') + '> Tampilkan <b>NIP/NUPTK/NIY</b> di bawah tanda tangan wali kelas &amp; kepala sekolah pada rapor</label><label class="cek mb-3"><input type="checkbox" id="sk-kop" ' + (sk.tampilkan_kop !== false && sk.tampilkan_kop !== 'false' ? 'checked' : '') + '> Bawaan: cetak kop yayasan &amp; logo pada rapor <span class="muted">(saat mencetak bisa dipilih: <b>Dengan kop</b>, <b>Kertas berkop</b> (beri ruang atas), atau <b>Tanpa kop</b> (langsung judul rapor) di halaman Cetak Rapor)</span></label><div><button class="btn sea" onclick="simpanSekolah()">' + ic('save') + 'Simpan Identitas</button></div>') + kartuKopLogoHtml() + kartuTtdHtml() + kartuArsipHtml();
-    soloPreview(); metodePreview(); ttdMuat(); arsipMuat();
+      cardHtml('Identitas sekolah & kop rapor', '', '<div class="grid sm:grid-cols-2 gap-x-3">' + [['nama', 'Nama sekolah'], ['yayasan', 'Kop baris 1 (yayasan)'], ['kop_judul', 'Kop baris 2 (nama sekolah lengkap)'], ['alamat1', 'Alamat (bagian 1)'], ['alamat2', 'Alamat (bagian 2)'], ['kota', 'Kota (tanda tangan)'], ['kepsek', 'Nama Kepala Sekolah'], ['nip_kepsek', 'NIP/NIY Kepala Sekolah'], ['tanggal_rapor', 'Tanggal rapor (YYYY-MM-DD)'], ['tanggal_identitas', 'Tanggal halaman Identitas Peserta Didik & tahun cover']].map(function (x) { return '<div class="f"><label>' + x[1] + '</label><input class="inp" data-sk="' + x[0] + '" value="' + attr(sk[x[0]]) + '"' + (x[0] === 'tanggal_rapor' || x[0] === 'tanggal_identitas' ? ' type="date"' : '') + '></div>'; }).join('') + '</div><label class="cek mb-2"><input type="checkbox" id="sk-nip" ' + (sk.tampil_nip_ttd === false || String(sk.tampil_nip_ttd) === 'false' ? '' : 'checked') + '> Tampilkan <b>NIP/NUPTK/NIY</b> di bawah tanda tangan wali kelas &amp; kepala sekolah pada rapor</label>' +
+        '<div class="note mb-3" style="font-size:12.5px"><div class="font-semibold mb-1">Penanda halaman (footer rapor)</div><div class="grid sm:grid-cols-2 gap-x-3">' +
+        '<div class="f"><label>Isi penanda halaman</label><select class="inp" id="sk-foot-isi" onchange="skFootPratinjau()">' + opsi([{ v: 'lengkap', l: 'Lengkap — Nama · Kelas · Semester TA · Halaman' }, { v: 'halaman', l: 'Halaman saja — Halaman 1' }, { v: 'tidak', l: 'Tidak ditampilkan' }], RAPOR.footIsi(sk)) + '</select></div>' +
+        '<div class="f"><label>Posisi di dasar halaman</label><select class="inp" id="sk-foot-pos" onchange="skFootPratinjau()">' + opsi([{ v: 'kiri', l: 'Kiri (left)' }, { v: 'tengah', l: 'Tengah (center)' }, { v: 'kanan', l: 'Kanan (right)' }], RAPOR.footPos(sk)) + '</select></div></div>' +
+        '<div class="muted mb-1">Footer selalu dicetak di <b>dasar kertas</b>, tidak menempel di bawah tanda tangan Kepala Sekolah. Pratinjau:</div><div id="sk-foot-prev" style="border:1px dashed var(--line,#cbd5e1);border-radius:8px;background:#fff;color:#374151;font-family:Arial,sans-serif;font-size:11px;padding:18px 12px 6px;min-height:38px"></div></div>' + '<label class="cek mb-3"><input type="checkbox" id="sk-kop" ' + (sk.tampilkan_kop !== false && sk.tampilkan_kop !== 'false' ? 'checked' : '') + '> Bawaan: cetak kop yayasan &amp; logo pada rapor <span class="muted">(saat mencetak bisa dipilih: <b>Dengan kop</b>, <b>Kertas berkop</b> (beri ruang atas), atau <b>Tanpa kop</b> (langsung judul rapor) di halaman Cetak Rapor)</span></label><div><button class="btn sea" onclick="simpanSekolah()">' + ic('save') + 'Simpan Identitas</button></div>') + kartuKopLogoHtml() + kartuTtdHtml() + kartuArsipHtml();
+    soloPreview(); metodePreview(); ttdMuat(); arsipMuat(); skFootPratinjau();
     return Promise.resolve();
   }
 };
@@ -8986,7 +9006,13 @@ function klSimpan() {
   var kl = klBaca();
   api('saveConfig', { config: { sekolah: { kop_logo: kl } } }, { msg: 'Menyimpan logo kop…' }).then(function () { S.boot.config.sekolah.kop_logo = kl; toast('Logo kop rapor tersimpan.', 'ok'); segarkanBoot(); }).catch(function () { });
 }
-function simpanSekolah() { var s = {}; qa('[data-sk]').forEach(function (i) { s[i.getAttribute('data-sk')] = i.value.trim(); }); s.tampilkan_kop = q('sk-kop').checked; s.tampil_nip_ttd = q('sk-nip').checked; api('saveConfig', { config: { sekolah: s } }).then(function () { toast('Identitas sekolah tersimpan.', 'ok'); segarkanBoot(); }).catch(function () { }); }
+function skFootPratinjau() {
+  var el = q('sk-foot-prev'); if (!el) return;
+  var sk = { footer_isi: q('sk-foot-isi').value, footer_posisi: q('sk-foot-pos').value }, t = RAPOR.footTeks(sk, 'AHMAD FAUZAN', 'X 1', 'Ganjil 2026-2027', 2);
+  el.style.textAlign = sk.footer_posisi === 'kiri' ? 'left' : sk.footer_posisi === 'tengah' ? 'center' : 'right';
+  el.innerHTML = t ? esc(t) : '<span style="color:#94a3b8">(tidak ada penanda halaman)</span>';
+}
+function simpanSekolah() { var s = {}; qa('[data-sk]').forEach(function (i) { s[i.getAttribute('data-sk')] = i.value.trim(); }); s.tampilkan_kop = q('sk-kop').checked; s.tampil_nip_ttd = q('sk-nip').checked; if (q('sk-foot-isi')) { s.footer_isi = q('sk-foot-isi').value; s.footer_posisi = q('sk-foot-pos').value; } api('saveConfig', { config: { sekolah: s } }).then(function () { toast('Identitas sekolah tersimpan.', 'ok'); segarkanBoot(); }).catch(function () { }); }
 function gantiPeriode() {
   var ta = q('pr-ta').value.trim(), sem = q('pr-sem').value;
   konfirmasi('Aktifkan periode ' + ta + ' ' + sem + '?', 'Periode baru <b>otomatis berlaku untuk seluruh guru, wali kelas, dan Kepala Sekolah</b> (halaman yang sedang terbuka diperbarui dalam ±1 menit). Folder arsip Drive tahun ajaran baru dibuat otomatis. ' + (q('pr-copy').checked ? 'Plotting periode sekarang disalin (status Draft, Judul Ajar kosong).' : 'Semua guru harus melakukan plotting ulang.'), 'Aktifkan', 'warn').then(function (ok) {

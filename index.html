@@ -733,6 +733,9 @@ var RaporCore = (function () {
     max_karakter_komen: 160,
     max_catatan_walas: 200,
     batas_turun: 2,
+    // false (bawaan) = penurunan ≥ (toleransi+1) poin hanya PERINGATAN "Perlu Perhatian": finalisasi tidak menunggu R-PTS/R-PAT/persetujuan Waka.
+    // true = mode lama: siswa "Diblokir" sampai diperbaiki (remedial) atau disetujui Waka.
+    kunci_tren: false,
     bobot_default: { formatif: 40, sumatif: 60 },
     // Metode input nilai guru mapel: 'komponen' = format sekolah (UH/Nilai Harian 1–4, PTS/R-PTS, PAT/R-PAT, % Kehadiran)
     // 'fs' = Formatif–Sumatif (bobot per mapel di Master_Mapel_KKTP)
@@ -1151,7 +1154,7 @@ var RaporCore = (function () {
     else if (na === null) status = 'Menunggu Nilai';
     else {
       selisih = round(na - prev, 2);
-      if (selisih <= -(tol + 1)) status = str(input.override_by) ? 'Override Waka (Disetujui)' : ('Turun ≥ ' + (tol + 1) + ' Poin - Diblokir');
+      if (selisih <= -(tol + 1)) status = str(input.override_by) ? 'Override Waka (Disetujui)' : ('Turun ≥ ' + (tol + 1) + ' Poin - ' + (kunciTren(cfg) ? 'Diblokir' : 'Perlu Perhatian'));
       else if (selisih < 0) status = 'Turun 1–' + tol + ' Poin (Aman)';
       else status = 'Aman';
     }
@@ -1175,6 +1178,8 @@ var RaporCore = (function () {
     });
   }
   function extend(a, b) { Object.keys(b).forEach(function (k) { a[k] = b[k]; }); return a; }
+  /* kunci tren aktif hanya bila Waka menyalakannya (bawaan: tidak mengunci, R-PTS/R-PAT boleh kosong) */
+  function kunciTren(cfg) { var v = cfg && cfg.kunci_tren; return v === true || String(v).toUpperCase() === 'TRUE'; }
   function mapelGroupFor(m, jenjang) {
     var ov = mapelJenjang(m, jenjang);
     if (ov && ov.kelompok === 'Muatan Lokal') return 'Kelompok Muatan Lokal';
@@ -1618,7 +1623,7 @@ var RaporCore = (function () {
           ev.nilai_id = nilaiIdOf(plot.plot_id, s.nisn);
           ev.nisn = s.nisn; ev.nama_siswa = s.nama_siswa; ev.nis = str(s.nis);
           ev.override_by = str(ex.override_by);
-          ev.alasan_tren_khusus = ev.blocked || ev.override_by ? alasan : '';
+          ev.alasan_tren_khusus = ev.blocked || ev.override_by || /Perlu Perhatian/.test(ev.status_tren) ? alasan : '';
           ev.pilihan = !!s._pilihan;
           ev.catatan_nilai = inp && inp.catatan !== undefined ? str(inp.catatan).replace(/\s+/g, ' ').slice(0, 200) : str(ex.catatan_nilai);
           ev.masalah = masalahNilai(ev, ctx.unit, ctx.cfg.metode_nilai !== 'fs');
@@ -1805,6 +1810,24 @@ var RaporCore = (function () {
     }
     /* Nama mapel INF per jenjang (dijalankan sekali): master "Informatika", plotting menyimpan nama sesuai jenjang */
     var MAPEL_INF_VERSI_ = 'inf-kka-tik-informatika-2026-12';
+    var TREN_VERSI_ = 'tren-tanpa-kunci-2026-12';
+    function terapkanTrenTanpaKunci_() {
+      if (cfg().tren_versi === TREN_VERSI_) return null;
+      return locked(function () {
+        var c = cfg(); if (c.tren_versi === TREN_VERSI_) return null;
+        if (c.kunci_tren === undefined) c.kunci_tren = false;
+        var n = 0;
+        if (!kunciTren(c)) {
+          var rows = T('Leger_Nilai_Mapel').filter(function (r) { return /Diblokir/.test(str(r.status_tren)); }).map(function (r) {
+            var x = clone(r); x.status_tren = str(r.status_tren).replace(/Diblokir/, 'Perlu Perhatian'); x.updated_at = store.nowStr(); return x;
+          });
+          if (rows.length) { upsert('Leger_Nilai_Mapel', rows); n = rows.length; }
+        }
+        c.tren_versi = TREN_VERSI_; saveCfg(c);
+        logAudit({ user_id: 'SISTEM', email_belajar_id: 'sistem', nama_lengkap: 'Sistem' }, 'MIGRASI_TREN_TANPA_KUNCI', 'Leger_Nilai_Mapel', n + ' baris "Diblokir" → "Perlu Perhatian" (finalisasi tidak menunggu R-PTS/R-PAT)');
+        return n;
+      });
+    }
     function terapkanNamaInf_() {
       if (cfg().mapel_inf_versi === MAPEL_INF_VERSI_) return null;
       return locked(function () {
@@ -1903,6 +1926,7 @@ var RaporCore = (function () {
       try { terapkanKebijakanNilai_(); } catch (e) { /* tetap layani ping */ }
       try { terapkanKopResmi_(); } catch (e) { /* tetap layani ping */ }
       try { terapkanNamaInf_(); } catch (e) { /* tetap layani ping */ }
+      try { terapkanTrenTanpaKunci_(); } catch (e) { /* tetap layani ping */ }
       var c = cfg();
       var walasTaken = {};
       T('Data_Walas').forEach(function (w) { if (str(w.user_id) && userById(w.user_id)) walasTaken[w.kelas] = true; });
@@ -2522,6 +2546,7 @@ var RaporCore = (function () {
         if (n.max_karakter_komen !== undefined) { var mk = toNum(n.max_karakter_komen); if (!(mk >= 100 && mk <= 300)) fail('Batas karakter komentar 100–300.'); c.max_karakter_komen = mk; }
         if (n.max_catatan_walas !== undefined) { var mw = toNum(n.max_catatan_walas); if (!(mw >= 50 && mw <= 500)) fail('Batas catatan walas 50–500.'); c.max_catatan_walas = mw; }
         if (n.batas_turun !== undefined) { var bt = toNum(n.batas_turun); if (!(bt >= 0 && bt <= 20)) fail('Toleransi penurunan 0–20 poin.'); c.batas_turun = bt; }
+        if (n.kunci_tren !== undefined) c.kunci_tren = n.kunci_tren === true || String(n.kunci_tren).toUpperCase() === 'TRUE';
         if (n.metode_nilai !== undefined) { if (n.metode_nilai !== 'komponen' && n.metode_nilai !== 'fs') fail('Metode penilaian tidak dikenal.'); c.metode_nilai = n.metode_nilai; }
         if (n.pola_deskripsi !== undefined) { if (n.pola_deskripsi !== 'capaian' && n.pola_deskripsi !== 'solo') fail('Pola deskripsi tidak dikenal.'); c.pola_deskripsi = n.pola_deskripsi; }
         if (n.bobot_komponen) {
@@ -2587,7 +2612,7 @@ var RaporCore = (function () {
           try { catatPerubahanPeserta_(u, sbl, Object.keys(sebP).map(function (k) { return sebP[k]; })); } catch (e) { }
         }
         // hitung ulang hanya bila parameter penilaian berubah (identitas sekolah/paket tidak memicu hitung ulang → lebih cepat)
-        var perlu = ['kktp', 'solo', 'max_karakter_komen', 'batas_turun', 'metode_nilai', 'pola_deskripsi', 'bobot_komponen', 'deskripsi_batas', 'deskripsi_rentang', 'deskripsi_rentang_jenjang', 'jumlah_unit_default', 'templates'].some(function (k) { return n[k] !== undefined; });
+        var perlu = ['kktp', 'solo', 'max_karakter_komen', 'batas_turun', 'kunci_tren', 'metode_nilai', 'pola_deskripsi', 'bobot_komponen', 'deskripsi_batas', 'deskripsi_rentang', 'deskripsi_rentang_jenjang', 'jumlah_unit_default', 'templates'].some(function (k) { return n[k] !== undefined; });
         // KKM & rentang predikat hanya mengubah keterangan (Tuntas/Belum Tuntas, predikat, deskripsi), bukan angka nilai →
         // diterapkan juga ke leger yang sudah difinalisasi (kecuali rapor yang sudah disahkan Kepala Sekolah)
         var berubahLabel = n.kktp !== undefined || n.deskripsi_rentang_jenjang !== undefined || n.deskripsi_rentang !== undefined || n.deskripsi_batas !== undefined;
@@ -2992,7 +3017,7 @@ var RaporCore = (function () {
         metode: c.metode_nilai === 'fs' ? 'fs' : 'komponen', bobot_komponen: bobotKomponen(c), pola_deskripsi: polaDeskripsi(c), deskripsi_batas: c.deskripsi_batas, deskripsi_rentang: rentangDeskripsi(c, b.ctx.jenjang), perubahan_peserta: perubahanUntuk_(null, pl.plot_id).map(function (r) { return { perubahan_id: r.perubahan_id, nama_siswa: r.nama_siswa, aksi: r.aksi, paket_lama: r.paket_lama, paket_baru: r.paket_baru, leger_dibuka: r.leger_dibuka, oleh: r.oleh, waktu: r.waktu }; }),
         jumlah_unit: b.ctx.unit, unit_max: UNIT_MAX, unit_tersimpan: str(pl.jumlah_unit) !== '',
         walas: (function () { var w = walasOfKelas(pl.kelas); return w ? w.nama_walas : ''; })(), sekolah: c.sekolah.nama,
-        maxChar: b.ctx.maxChar, templates: c.templates, sem: b.ctx.sem, batas_turun: c.batas_turun,
+        maxChar: b.ctx.maxChar, templates: c.templates, sem: b.ctx.sem, batas_turun: c.batas_turun, kunci_tren: kunciTren(c),
         trendCheck: b.ctx.sem > 1, kelasStatus: kelasStatus(pl.kelas), pilihan: b.rows.some(function (r) { return r.pilihan; }),
         karakterBerlaku: karakterBerlaku(pl), karakter: karakterBerlaku(pl) ? karakterPlot(pl) : {}, karakterEdit: !karakterBerlaku(pl) || pl.guru_id === undefined ? false : (isTrue(pl.is_fixed) && pl.tahun_ajaran === period().ta && pl.semester === period().sem && kelasStatus(pl.kelas) !== 'Approved'),
         skl_karakter: KARAKTER_SKL, skor_karakter: KARAKTER_SKOR, batas_karakter: c.karakter_batas,
@@ -3117,12 +3142,18 @@ var RaporCore = (function () {
       });
     };
     /* Finalisasi satu leger. Siswa BELUM TUNTAS (< KKM) TIDAK menghalangi finalisasi — tercatat sebagai informasi. */
-    function finalisasiPlot_(u, pl, catatan) {
+    /* Pemeriksaan syarat finalisasi (tanpa menulis data). opt.catatanUmum: catatan otomatis untuk siswa kosong/0 yang belum beralasan;
+     * opt.wajibAdaNilai: leger yang belum berisi nilai sama sekali tidak boleh difinalisasi (dipakai finalisasi seluruh leger). */
+    function cekFinalisasi_(pl, catatan, opt) {
+        opt = opt || {};
         var st = pl.status_kunci || 'Draft';
-        if (st !== 'Draft' && st !== 'Remedial') fail('Leger sudah berstatus ' + st + '.');
+        if (st !== 'Draft' && st !== 'Remedial') return { issues: ['Leger sudah berstatus ' + st + '.'], sudah: true };
         var ov = {}; Object.keys(catatan || {}).forEach(function (n) { var t = str(catatan[n]).replace(/\s+/g, ' ').slice(0, 200); ov[normNisn(n)] = { catatan: t }; });
         var b = buildLegerRows(pl, { rows: ov }); var issues = [];
         var akt = b.rows.filter(function (r) { return r.status_peserta !== NON_PESERTA; });
+        var umum = str(opt.catatanUmum).replace(/\s+/g, ' ').trim().slice(0, 200), otomatis = 0;
+        if (opt.wajibAdaNilai && akt.length && !akt.some(function (r) { return r.nilai_akhir !== ''; })) return { b: b, akt: akt, issues: ['Belum ada nilai yang diisi pada leger ini.'], bermasalah: [], otomatis: 0, tanpaCatatan: 0, kosong: true };
+        if (umum) akt.forEach(function (r) { if (r.masalah && r.masalah.length && !str(r.catatan_nilai)) { r.catatan_nilai = umum; otomatis++; } });
         var komMode = cfg().metode_nilai !== 'fs';
         var tanpaCp = akt.filter(function (r) { return !str(r.capaian_pembelajaran) && !str(pl.judul_ajar); });
         if (komMode && polaDeskripsi(cfg()) === 'capaian') { if (tanpaCp.length) issues.push('Capaian Pembelajaran belum diisi untuk ' + tanpaCp.length + ' siswa (isi kolom Capaian Pembelajaran kelas atau per siswa).'); }
@@ -3133,15 +3164,68 @@ var RaporCore = (function () {
         var tanpaCatatan = bermasalah.filter(function (r) { return !str(r.catatan_nilai); });
         if (tanpaCatatan.length) issues.push(tanpaCatatan.length + ' siswa memiliki nilai kosong/0 tanpa catatan alasan' + (tanpaCatatan.length <= 5 ? ': ' + tanpaCatatan.map(function (r) { return r.nama_siswa + ' (' + r.masalah.slice(0, 2).join(', ') + ')'; }).join('; ') : '') + '. Isi catatan alasan untuk siswa tersebut.');
         var blk = b.rows.filter(function (r) { return r.blocked; });
+        var hasil = { b: b, akt: akt, issues: issues, bermasalah: bermasalah, otomatis: otomatis, tanpaCatatan: tanpaCatatan.length };
         if (blk.length) issues.push(blk.length + ' siswa ditandai "Turun ≥ ' + ((toNum(cfg().batas_turun) || 2) + 1) + ' Poin - Diblokir": ' + blk.slice(0, 5).map(function (r) { return r.nama_siswa; }).join(', ') + (blk.length > 5 ? ', …' : '') + '. Perbaiki nilai atau minta Override Waka Kurikulum.');
-        if (issues.length) fail('Finalisasi ditolak:\n• ' + issues.join('\n• '));
+        return hasil;
+    }
+    var _otomatisTerakhir = 0;
+    function finalisasiPlot_(u, pl, catatan, opt) {
+        var c = cekFinalisasi_(pl, catatan, opt); _otomatisTerakhir = 0;
+        if (c.sudah) fail(c.issues[0]);
+        var b = c.b, akt = c.akt, bermasalah = c.bermasalah;
+        if (c.issues.length) fail('Finalisasi ditolak:\n• ' + c.issues.join('\n• '));
         upsert('Leger_Nilai_Mapel', b.rows.map(function (r) { return nilaiRecord(pl, r); }));
+        _otomatisTerakhir = c.otomatis || 0;
+        if (c.otomatis) logAudit(u, 'CATATAN_NILAI_OTOMATIS', pl.plot_id, plotNama(pl) + ' ' + pl.kelas + ': ' + c.otomatis + ' siswa nilai kosong/0 diberi catatan "' + str(opt && opt.catatanUmum).slice(0, 200) + '" saat finalisasi seluruh leger');
         var bt = akt.filter(function (r) { return r.status_tuntas === 'Belum Tuntas'; }).length;
         if (bermasalah.length) logAudit(u, 'FINALISASI_DENGAN_CATATAN', pl.plot_id, plotNama(pl) + ' ' + pl.kelas + ': ' + bermasalah.map(function (r) { return r.nama_siswa + ' [' + r.masalah.join(', ') + '] → ' + r.catatan_nilai; }).join(' | ').slice(0, 1800));
         var x = clone(pl); x.status_kunci = 'Submitted'; x.submitted_at = now(); x.updated_at = now(); x.catatan_kunci = ''; upsert('Plotting_Mengajar_Fixed', [x]);
         logAudit(u, pl.guru_id === u.user_id ? 'FINALISASI_NILAI' : 'FINALISASI_NILAI_WAKA', pl.plot_id, plotNama(pl) + ' ' + pl.kelas + ' (' + b.rows.length + ' siswa' + (bt ? ', ' + bt + ' belum tuntas' : '') + ') → Submitted' + (pl.guru_id === u.user_id ? '' : ' oleh ' + u.nama_lengkap));
         return x;
     }
+    /* ===== Finalisasi SELURUH leger (Waka/Admin: semua leger periode ini; Guru: seluruh leger miliknya) ===== */
+    function kandidatFinalSemua_(u) {
+      var waka = isWakaLike(u);
+      return periodPlots().filter(function (pl) { var st = pl.status_kunci || 'Draft'; return (st === 'Draft' || st === 'Remedial') && (waka || pl.guru_id === u.user_id); })
+        .sort(function (a, b) { return kelasCompare(a.kelas, b.kelas) || plotNama(a).localeCompare(plotNama(b), 'id'); });
+    }
+    A.daftarFinalisasiSemua = function (p) {
+      var u = auth(p); var waka = isWakaLike(u);
+      var umumUji = 'x';
+      var rows = kandidatFinalSemua_(u).map(function (pl) {
+        var a = cekFinalisasi_(pl, null, { wajibAdaNilai: true });
+        var bersih = a.issues.filter(function (i) { return !/tanpa catatan alasan/.test(i); });
+        var jenis = !a.issues.length ? 'siap' : !bersih.length ? 'catatan' : 'tidak';
+        var alasan = jenis === 'tidak' ? (a.tanpaCatatan ? cekFinalisasi_(pl, null, { wajibAdaNilai: true, catatanUmum: umumUji }).issues : bersih) : [];
+        return { plot_id: pl.plot_id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, status: pl.status_kunci || 'Draft',
+          total: a.akt ? a.akt.length : 0, terisi: a.akt ? a.akt.filter(function (r) { return r.nilai_akhir !== ''; }).length : 0,
+          tanpa_catatan: a.tanpaCatatan || 0, jenis: jenis, alasan: alasan };
+      });
+      var n = { siap: 0, catatan: 0, tidak: 0, siswa_catatan: 0 };
+      rows.forEach(function (r) { n[r.jenis]++; if (r.jenis !== 'tidak') n.siswa_catatan += r.tanpa_catatan; });
+      return { rows: rows, ringkas: n, lingkup: waka ? 'semua' : 'milik', periode: period() };
+    };
+    A.finalisasiSemua = function (p) {
+      var u = auth(p); var waka = isWakaLike(u);
+      var umum = str(p.catatan_umum).replace(/\s+/g, ' ').trim();
+      if (p.catatan_umum !== undefined && p.catatan_umum !== null && p.catatan_umum !== '' && umum.length < 3) fail('Catatan otomatis minimal 3 karakter.');
+      return locked(function () {
+        var kand = kandidatFinalSemua_(u), byId = {}; kand.forEach(function (pl) { byId[pl.plot_id] = pl; });
+        var ids = p.plot_ids ? listOf(p.plot_ids) : kand.map(function (pl) { return pl.plot_id; });
+        var ok = [], gagal = [], otomatis = 0;
+        ids.forEach(function (id) {
+          var pl = byId[id];
+          if (!pl) { var x = plotById(id); gagal.push({ plot_id: id, mapel: x ? plotNama(x) : id, kelas: x ? x.kelas : '', alasan: !x ? 'Leger tidak ditemukan.' : (!waka && x.guru_id !== u.user_id) ? 'Leger ini bukan milik Anda.' : 'Leger sudah berstatus ' + (x.status_kunci || 'Draft') + '.' }); return; }
+          try {
+            finalisasiPlot_(u, pl, null, { wajibAdaNilai: true, catatanUmum: umum });
+            otomatis += _otomatisTerakhir;
+            ok.push({ plot_id: id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, catatan_otomatis: _otomatisTerakhir });
+          } catch (e) { gagal.push({ plot_id: id, mapel: plotNama(pl), kelas: pl.kelas, guru: pl.nama_guru, alasan: String(e && e.message || e).replace(/^Finalisasi ditolak:\s*/, '') }); }
+        });
+        if (ok.length) logAudit(u, 'FINALISASI_SELURUH_LEGER', waka ? 'Semua leger' : u.email_belajar_id, ok.length + ' leger difinalisasi' + (gagal.length ? ', ' + gagal.length + ' dilewati' : '') + (otomatis ? ', ' + otomatis + ' siswa diberi catatan otomatis' : ''));
+        return { ok: ok, gagal: gagal, catatan_otomatis: otomatis, sisa: kandidatFinalSemua_(u).length };
+      });
+    };
     /* Waka/Admin: finalisasi banyak leger sekaligus. Leger yang belum memenuhi syarat dilewati beserta alasannya. */
     A.finalisasiMassal = function (p) {
       var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat memfinalisasi leger guru.');
@@ -3211,7 +3295,7 @@ var RaporCore = (function () {
         var out = [];
         (p.rows || []).forEach(function (row) {
           var nisn = normNisn(row.nisn); var sr = byN[nisn]; if (!sr) return;
-          ['sakit', 'izin', 'alpa'].forEach(function (k) { var v = toNum(row[k]); if (v !== null && (v < 0 || v > 200 || Math.round(v) !== v)) fail(k + ' untuk ' + sr.nama_siswa + ' harus bilangan bulat ≥ 0.'); });
+          ['sakit', 'izin', 'alpa'].forEach(function (k) { var v = toNum(row[k]); if (v !== null && (v < 0 || Math.round(v) !== v)) fail(k + ' untuk ' + sr.nama_siswa + ' harus bilangan bulat ≥ 0 (tanpa batas atas).'); });
           var cat = str(row.catatan_walas); if (cat.length > c.max_catatan_walas) fail('Catatan wali kelas ' + sr.nama_siswa + ' melebihi ' + c.max_catatan_walas + ' karakter.');
           var kok = str(row.kokurikuler); if (kok.length > 400) fail('Deskripsi kokurikuler ' + sr.nama_siswa + ' maks. 400 karakter.');
           var eks = (row.ekskul || []).filter(function (e) { return str(e.nama) && e.sumber !== 'pembina'; }).slice(0, 5).map(function (e) { return { nama: str(e.nama), predikat: str(e.predikat), ket: str(e.ket).slice(0, 200) }; });
@@ -3238,11 +3322,27 @@ var RaporCore = (function () {
       return (list || []).filter(function (e) { return e && str(e.nama); }).slice(0, PRESTASI_MAX)
         .map(function (e) { return { nama: str(e.nama).replace(/\s+/g, ' ').slice(0, 120), ket: str(e.ket).replace(/\s+/g, ' ').slice(0, 200) }; });
     }
-    function simpanPrestasiSiswa_(per, nisn, kelas, nama, pres) {
+    /* pres = daftar prestasi (null = tidak diubah); hadir = {sakit, izin, alpa} — kunci yang tidak ada / null tidak diubah, '' mengosongkan */
+    function simpanPrestasiSiswa_(per, nisn, kelas, nama, pres, hadir) {
       var recs = walasRecs(kelas, per.ta, per.sem);
       var ex = recs[nisn] ? clone(recs[nisn]) : { walas_rec_id: walasRecIdOf(per.ta, per.sem, nisn), tahun_ajaran: per.ta, semester: per.sem, kelas: kelas, nisn: nisn, status_rapor: 'Draft', qr_token: '', tgl_sah: '' };
-      ex.nama_siswa = nama; ex.prestasi = JSON.stringify(pres); ex.updated_at = now();
+      ex.nama_siswa = nama; if (pres) ex.prestasi = JSON.stringify(pres); ex.updated_at = now();
+      if (hadir) PRESENSI_KUNCI.forEach(function (k) { if (hadir[k] !== undefined && hadir[k] !== null) ex[k] = hadir[k]; });
       return ex;
+    }
+    var PRESENSI_KUNCI = ['sakit', 'izin', 'alpa'];
+    /* baca nilai presensi dari baris (bilangan bulat ≥ 0, tanpa batas atas). kosongBerarti: 'lewati' (impor: tidak mengubah) | 'hapus' (form walas: mengosongkan) */
+    function bacaPresensi_(row, kosongBerarti) {
+      var out = {}, salah = [], ada = 0;
+      PRESENSI_KUNCI.forEach(function (k) {
+        if (row[k] === undefined) return;
+        var t = str(row[k]).replace(/\s+/g, '').replace(/hari$/i, '').replace(',', '.');
+        if (t === '' || t === '-') { if (kosongBerarti === 'hapus') { out[k] = ''; ada++; } return; }
+        var v = Number(t);
+        if (!isFinite(v) || v < 0 || Math.round(v) !== v) { salah.push(k.toUpperCase() + ' "' + str(row[k]) + '"'); return; }
+        out[k] = v; ada++;
+      });
+      return { nilai: out, ada: ada, salah: salah };
     }
     /* Wali Kelas: simpan rekap prestasi kelasnya (selama rapor kelas masih Draft) */
     A.savePrestasi = function (p) {
@@ -3256,10 +3356,11 @@ var RaporCore = (function () {
         (p.rows || []).forEach(function (row) {
           var s = byN[normNisn(row.nisn)]; if (!s) return;
           if ((row.prestasi || []).filter(function (e) { return e && str(e.nama); }).length > PRESTASI_MAX) fail('Prestasi ' + s.nama_siswa + ' maksimal ' + PRESTASI_MAX + '.');
-          out.push(simpanPrestasiSiswa_(per, s.nisn, kelas, s.nama_siswa, normPrestasi_(row.prestasi)));
+          var hd = bacaPresensi_(row, 'hapus'); if (hd.salah.length) fail('Presensi ' + s.nama_siswa + ' tidak valid (' + hd.salah.join(', ') + '): isi bilangan bulat ≥ 0.');
+          out.push(simpanPrestasiSiswa_(per, s.nisn, kelas, s.nama_siswa, row.prestasi === undefined ? null : normPrestasi_(row.prestasi), hd.ada ? hd.nilai : null));
         });
         upsert('Leger_Rapor_Walas', out);
-        logAudit(u, 'SIMPAN_PRESTASI', kelas, out.length + ' siswa');
+        logAudit(u, 'SIMPAN_PRESENSI_PRESTASI', kelas, out.length + ' siswa');
         return A.getKelasData({ token: p.token, kelas: kelas });
       });
     };
@@ -3270,26 +3371,33 @@ var RaporCore = (function () {
       T('Leger_Rapor_Walas').forEach(function (r) { if (r.tahun_ajaran === per.ta && r.semester === per.sem) rec[r.nisn] = r; });
       var rows = activeStudents().slice(0).sort(urutDenganNis('kelas_aktif')).map(function (s) {
         var r = rec[s.nisn];
-        return { nisn: s.nisn, nis: str(s.nis), nama_siswa: s.nama_siswa, kelas: s.kelas_aktif, prestasi: r ? parseJSON(r.prestasi, []) : [], status_rapor: kelasStatus(s.kelas_aktif) };
+        return { nisn: s.nisn, nis: str(s.nis), nama_siswa: s.nama_siswa, kelas: s.kelas_aktif, prestasi: r ? parseJSON(r.prestasi, []) : [], status_rapor: kelasStatus(s.kelas_aktif),
+          sakit: r && str(r.sakit) !== '' ? toNum(r.sakit) : '', izin: r && str(r.izin) !== '' ? toNum(r.izin) : '', alpa: r && str(r.alpa) !== '' ? toNum(r.alpa) : '' };
       });
       return { period: per, max: PRESTASI_MAX, rows: rows };
     };
-    /* Waka/Admin: impor prestasi seluruh kelas. Baris tanpa prestasi di file tidak mengubah data. Kelas yang sudah disahkan dilewati. */
+    /* Waka/Admin: impor prestasi seluruh kelas. Baris tanpa prestasi di file tidak mengubah data. Kelas yang sudah disahkan dilewati.
+     * Presensi tidak ikut: presensi hanya diisi wali kelas (menu Presensi & Prestasi / Data Non-Akademik). */
     A.savePrestasiMassal = function (p) {
       var u = auth(p); if (!isWakaLike(u)) fail('Hanya Waka Kurikulum/Admin yang dapat mengimpor prestasi semua kelas.');
       return locked(function () {
-        var per = period(), out = [], lewat = [], status = {};
+        var per = period(), out = [], lewat = [], status = {}, nHadir = 0, nPres = 0, sudah = {};
         (p.items || []).forEach(function (it) {
           var s = studentByNisn(normNisn(it.nisn));
-          if (!s || siswaKeluar(s)) { lewat.push({ nisn: it.nisn, alasan: 'siswa tidak aktif / tidak ditemukan' }); return; }
-          var pres = normPrestasi_(it.prestasi); if (!pres.length) return;
+          if (!s || siswaKeluar(s)) { lewat.push({ nisn: it.nisn, nama: str(it.nama), alasan: 'siswa tidak aktif / tidak ditemukan' }); return; }
+          if (sudah[s.nisn]) { lewat.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas_aktif, alasan: 'baris ganda di file (dipakai baris pertama)' }); return; }
+          // Presensi (sakit/izin/alpa) HANYA diisi wali kelas → kolom presensi pada impor Waka/Admin diabaikan
+          var pres = normPrestasi_(it.prestasi), hd = { ada: 0 };
+          if (!pres.length) return;
           var st = status[s.kelas_aktif] = status[s.kelas_aktif] || kelasStatus(s.kelas_aktif);
           if (st === 'Approved') { lewat.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas_aktif, alasan: 'rapor kelas sudah disahkan' }); return; }
-          out.push(simpanPrestasiSiswa_(per, s.nisn, s.kelas_aktif, s.nama_siswa, pres));
+          sudah[s.nisn] = 1;
+          out.push(simpanPrestasiSiswa_(per, s.nisn, s.kelas_aktif, s.nama_siswa, pres, null));
+          nPres++;
         });
         upsert('Leger_Rapor_Walas', out);
         logAudit(u, 'IMPOR_PRESTASI', 'Leger_Rapor_Walas', out.length + ' siswa; ' + lewat.length + ' dilewati');
-        return { disimpan: out.length, lewat: lewat };
+        return { disimpan: out.length, presensi: 0, prestasi: nPres, lewat: lewat };
       });
     };
 
@@ -4351,7 +4459,7 @@ var RaporCore = (function () {
   return {
     VERSION: VERSION, SCHEMA: SCHEMA, TABLE_ORDER: TABLE_ORDER, SYSTEM_TABLES: SYSTEM_TABLES, KEYS: KEYS, ROLE: ROLE, ROLE_LABEL: ROLE_LABEL, EMAIL_RE: EMAIL_RE,
     LEVELS: LEVELS, PREDIKAT: PREDIKAT, KOMPONEN: KOMPONEN, KOMP_KEYS: KOMP_KEYS, BPI_SKL: BPI_SKL, BPI_KOMP: BPI_KOMP, KARAKTER_SKL: KARAKTER_SKL, KARAKTER_SKOR: KARAKTER_SKOR, DEFAULT_MAPEL: DEFAULT_MAPEL, DEFAULT_CONFIG: DEFAULT_CONFIG, MAPEL_ALIAS: MAPEL_ALIAS, MAPEL_JENJANG: MAPEL_JENJANG, IDENTITAS_KOLOM: IDENTITAS_KOLOM, UNIT_MAX: UNIT_MAX,
-    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, paketMapel: paketMapel, masalahNilai: masalahNilai, rapikanTeks: rapikanTeks, teksIdentitas: teksIdentitas, urutSiswa: urutSiswa, bandingNis: bandingNis, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
+    util: { str: str, toNum: toNum, round: round, normKelas: normKelas, isValidKelas: isValidKelas, jenjangOf: jenjangOf, faseOf: faseOf, semNum: semNum, normNisn: normNisn, kelasCompare: kelasCompare, parseJSON: parseJSON, listOf: listOf, inList: inList, upperClean: upperClean, angkatanFor: angkatanFor, mergeConfig: mergeConfig, hitungNilaiAkhir: hitungNilaiAkhir, levelSolo: levelSolo, deskripsiFor: deskripsiFor, maxDeskripsiLen: maxDeskripsiLen, evaluasiBaris: evaluasiBaris, isTrue: isTrue, komponenDari: komponenDari, hitungKomponen: hitungKomponen, bobotKomponen: bobotKomponen, deskripsiCapaian: deskripsiCapaian, tingkatCapaian: tingkatCapaian, polaDeskripsi: polaDeskripsi, predikatKarakter: predikatKarakter, nilaiKarakter: nilaiKarakter, normSkorKarakter: normSkorKarakter, nilaiBpi: nilaiBpi, deskripsiEkskul: deskripsiEkskul, tglIso: tglIso, tglPanjang: tglPanjang, jkLabel: jkLabel, agamaLabel: agamaLabel, telpNorm: telpNorm, identitasDariDapodik: identitasDariDapodik, normIdentitas: normIdentitas, namaMapelDi: namaMapelDi, kodeMapelDi: kodeMapelDi, normKopLogo: normKopLogo, paketMapel: paketMapel, masalahNilai: masalahNilai, kunciTren: kunciTren, rapikanTeks: rapikanTeks, teksIdentitas: teksIdentitas, urutSiswa: urutSiswa, bandingNis: bandingNis, komponenUnit: komponenUnit, unitValid: unitValid, rentangDeskripsi: rentangDeskripsi },
     sha256Hex: sha256Hex, hmacHex: hmacHex, hashPassword: hashPassword, checkPassword: checkPassword,
     defaultMapelRows: function () {
       var c = DEFAULT_CONFIG;
@@ -4809,7 +4917,7 @@ var NAV = {
   guru: [['Guru Mapel', ['beranda-guru', 'plotting', 'workspace', 'unduhan-guru']]],
   walas: [['Wali Kelas', ['beranda-walas', 'walas-mapel', 'walas-leger', 'walas-nonak', 'walas-prestasi', 'walas-identitas', 'walas-pembinaan', 'angkatan-perbaiki', 'cetak']]],
   kepsek: [['Kepala Sekolah', ['beranda-kepsek', 'pengesahan', 'monitoring', 'pembinaan']], ['Leger & Rapor', ['leger-kelas', 'angkatan', 'unduhan', 'cetak', 'audit']]],
-  admin: [['Admin Sistem', ['beranda-admin', 'admin-akun', 'admin-bk', 'admin-pengaturan', 'admin-galat', 'admin-integritas']], ['Data & Jejak', ['angkatan-perbaiki', 'admin-cadangan', 'audit']]],
+  admin: [['Admin Sistem', ['beranda-admin', 'admin-akun', 'admin-bk', 'admin-pengaturan', 'admin-galat', 'admin-integritas']], ['Data & Jejak', ['prestasi', 'angkatan-perbaiki', 'admin-cadangan', 'audit']]],
   ekskul: [['Pembina Ekskul', ['ekskul-nilai']]],
   bpi: [['Mentor BPI', ['bpi-nilai']]],
   bk: [['Guru BK', ['beranda-bk', 'pembinaan', 'leger-kelas', 'angkatan']]]
@@ -5336,7 +5444,7 @@ var XL = (function () {
     sh.v(0, 2, (sk.nama || '') + ' · Tahun Ajaran ' + p.tahun_ajaran + ' · Semester ' + p.semester + ' (Semester ke-' + d.sem + ') · Kelas ' + p.kelas, ST.sub).merge(0, 2, 13, 2);
     var par = [['Mata Pelajaran', p.nama_mapel], ['Kelas', p.kelas], ['Guru Pengampu', p.nama_guru], ['Judul Ajar', p.judul_ajar], ['KKTP (Kelas ' + d.jenjang + ')', d.kktp], ['Bobot Formatif (%)', d.bobot.formatif], ['Bobot Sumatif (%)', d.bobot.sumatif]];
     par.forEach(function (x, i) { var r = 4 + i; sh.v(1, r, x[0], ST.lbl); sh.v(2, r, x[1], ST.val); if (i === 3) { sh.merge(2, r, 8, r); for (var c = 3; c <= 8; c++) sh.v(c, r, '', ST.val); } });
-    var sp = [['Batas Unistruktural (≥)', d.solo.uni], ['Batas Multistruktural = KKTP (≥)', null], ['Batas Relasional (≥)', d.solo.rel], ['Batas Abstrak Diperluas (≥)', d.solo.abs], ['Toleransi turun (poin) · diblokir bila turun ≥ ' + ((+d.batas_turun || 2) + 1), d.batas_turun], ['Semester ke-', d.sem], ['Status Leger', p.status_kunci]];
+    var sp = [['Batas Unistruktural (≥)', d.solo.uni], ['Batas Multistruktural = KKTP (≥)', null], ['Batas Relasional (≥)', d.solo.rel], ['Batas Abstrak Diperluas (≥)', d.solo.abs], ['Toleransi turun (poin) · ' + (d.kunci_tren ? 'diblokir' : 'perlu perhatian') + ' bila turun ≥ ' + ((+d.batas_turun || 2) + 1), d.batas_turun], ['Semester ke-', d.sem], ['Status Leger', p.status_kunci]];
     sp.forEach(function (x, i) { var r = 4 + i; sh.v(10, r, x[0], ST.lbl); if (i === 1) sh.f(11, r, 'C8', d.kktp, ST.c); else sh.v(11, r, x[1], ST.c); });
     sh.v(13, 4, 'Sel kuning = isian guru (Formatif & Sumatif).', ST.note);
     sh.v(13, 5, 'Kolom lain dihitung otomatis oleh formula (Nilai Akhir, Selisih Tren, Ketuntasan, SOLO, Predikat, Deskripsi).', ST.note);
@@ -6765,7 +6873,7 @@ VIEWS['beranda-guru'] = {
         lk(3, s3, 'Finalisasi (Submit)', sub + ' dari ' + d.plots.length + ' leger terkunci & terkirim ke wali kelas.', "go('workspace')") + '</div>');
       h += ppKartuBeranda();
       var perlu = d.plots.filter(function (p) { return p.status_kunci === 'Draft' || p.status_kunci === 'Remedial'; });
-      h += cardHtml('Leger yang perlu dikerjakan', perlu.length ? 'Urut sesuai mata pelajaran.' : '', perlu.length ? plotGrid(perlu) : kosong('party-popper', 'Tidak ada leger terbuka', st === 'TRUE' ? 'Semua leger Anda sudah difinalisasi. Barakallahu fiikum!' : 'Lakukan plotting mengajar terlebih dahulu.', st === 'TRUE' ? '' : '<button class="btn sea" onclick="go(\'plotting\')">' + ic('grid-3x3') + 'Buka Plotting</button>'));
+      h += cardHtml('Leger yang perlu dikerjakan', perlu.length ? 'Urut sesuai mata pelajaran.' : '', perlu.length ? (perlu.length > 1 ? '<div class="flex justify-end mb-3"><button class="btn emas sm" id="btn-final-semua" onclick="finalisasiSemua()">' + ic('check-check') + 'Finalisasi seluruh leger saya (' + perlu.length + ')</button></div>' : '') + plotGrid(perlu) : kosong('party-popper', 'Tidak ada leger terbuka', st === 'TRUE' ? 'Semua leger Anda sudah difinalisasi. Barakallahu fiikum!' : 'Lakukan plotting mengajar terlebih dahulu.', st === 'TRUE' ? '' : '<button class="btn sea" onclick="go(\'plotting\')">' + ic('grid-3x3') + 'Buka Plotting</button>'));
       el.innerHTML = h;
     });
   }
@@ -6978,7 +7086,7 @@ function dlgCpKelasLain() {
   }).catch(function () { });
 }
 function lgCtx(judul) {
-  var d = S.lg; var cfg = { solo: {}, templates: d.templates, batas_turun: d.batas_turun, metode_nilai: d.metode, bobot_komponen: d.bobot_komponen, pola_deskripsi: d.pola_deskripsi, deskripsi_batas: d.deskripsi_batas, deskripsi_rentang: d.deskripsi_rentang };
+  var d = S.lg; var cfg = { solo: {}, templates: d.templates, batas_turun: d.batas_turun, kunci_tren: d.kunci_tren, metode_nilai: d.metode, bobot_komponen: d.bobot_komponen, pola_deskripsi: d.pola_deskripsi, deskripsi_batas: d.deskripsi_batas, deskripsi_rentang: d.deskripsi_rentang };
   cfg.solo[d.jenjang] = d.solo;
   return { cfg: cfg, jenjang: d.jenjang, bf: d.bobot.formatif, bs: d.bobot.sumatif, judul: judul, sem: d.sem, kktp: d.kktp, unit: d.jumlah_unit };
 }
@@ -7007,7 +7115,7 @@ function legerGambar(el) {
   var gates = [{ l: (kom ? 'KKM / KKTP Kelas ' : 'KKTP Kelas ') + d.jenjang, v: d.kktp }];
   if (kom) gates.push({ l: 'Bobot Nilai Raport', v: bk.harian + '·' + bk.pts + '·' + bk.pat + '·' + bk.hadir, s: 'Harian·PTS·PAT·Hadir (%)' });
   else gates.push({ l: 'Bobot Formatif', v: d.bobot.formatif + '%' }, { l: 'Bobot Sumatif', v: d.bobot.sumatif + '%' });
-  gates.push({ l: 'Proteksi tren', v: d.trendCheck ? 'Aktif' : 'Dilewati', s: d.trendCheck ? 'blokir turun ≥ ' + ((+d.batas_turun || 2) + 1) + ' poin (toleransi ' + (+d.batas_turun || 2) + ')' : 'Semester 1', cls: d.trendCheck ? 'warn' : '' }, { l: 'Siswa', v: d.rows.length });
+  gates.push({ l: 'Proteksi tren', v: !d.trendCheck ? 'Dilewati' : d.kunci_tren ? 'Mengunci' : 'Peringatan', s: d.trendCheck ? (d.kunci_tren ? 'blokir' : 'tandai') + ' turun ≥ ' + ((+d.batas_turun || 2) + 1) + ' poin' + (d.kunci_tren ? '' : ' · tidak menunggu R-PTS/R-PAT') : 'Semester 1', cls: d.trendCheck && d.kunci_tren ? 'warn' : '' }, { l: 'Siswa', v: d.rows.length });
   var kepala = '<div class="flex items-center gap-2 mb-3"><button class="btn ghost sm" onclick="go(\'' + (S.mode === 'guru' ? 'workspace' : S.mode === 'walas' ? 'walas-mapel' : 'monitoring') + '\')">' + ic('arrow-left') + 'Kembali</button><span class="muted text-[12.5px]">' + esc(p.tahun_ajaran + ' · ' + p.semester + ' · Semester ke-' + d.sem) + '</span></div>' + lgTabBar() +
     heroHtml({ icon: 'clipboard-pen', eyebrow: 'Leger Guru Mapel · Kelas ' + p.kelas + ' · Fase ' + U.faseOf(d.jenjang), title: p.nama_mapel, subHtml: 'Guru: <b style="color:#fff">' + esc(p.nama_guru) + '</b> · Status ' + badge(p.status_kunci), gates: gates }) + lgBanner(p);
   kepala += ppBannerLeger(d);
@@ -7172,14 +7280,15 @@ function lgHitungBaris(i) { if (lgKom()) lgHitungBarisK(i); else lgHitungBarisFS
 function lgIsiAnalisis(tr, r, ev, ed) {
   var o = function (k) { return tr.querySelector('[data-o="' + k + '"]'); };
   o('sel').innerHTML = ev.selisih_tren === '' ? '<span class="muted">–</span>' : '<span style="color:' + (ev.selisih_tren < 0 ? 'var(--alert)' : 'var(--sea)') + '">' + (ev.selisih_tren > 0 ? '+' : '') + ev.selisih_tren + '</span>';
-  var tc = /Diblokir/.test(ev.status_tren) ? 'b-block' : /Override/.test(ev.status_tren) ? 'b-verify' : /\(Aman\)/.test(ev.status_tren) ? 'b-unlock' : ev.status_tren === 'Aman' ? 'b-ok' : 'b-belum';
+  var perhatian = /Perlu Perhatian/.test(ev.status_tren);
+  var tc = /Diblokir/.test(ev.status_tren) ? 'b-block' : /Override/.test(ev.status_tren) ? 'b-verify' : perhatian || /\(Aman\)/.test(ev.status_tren) ? 'b-unlock' : ev.status_tren === 'Aman' ? 'b-ok' : 'b-belum';
   o('tren').innerHTML = '<span class="badge ' + tc + '" title="' + attr(r.override_by ? 'Disetujui ' + r.override_by : '') + '">' + esc(ev.status_tren) + '</span>';
-  var perluAlasan = ev.blocked || /Override/.test(ev.status_tren);
+  var perluAlasan = ev.blocked || perhatian || /Override/.test(ev.status_tren);
   var ai = o('alasan').querySelector('input'); ai.style.display = perluAlasan ? '' : 'none'; ai.disabled = !ed || /Override/.test(ev.status_tren);
   ai.classList.toggle('bad', ev.blocked && !ai.value.trim());
   o('tun').innerHTML = ev.status_tuntas ? '<span class="badge ' + (ev.status_tuntas === 'Tuntas' ? 'b-ok' : 'b-remed') + '">' + (ev.status_tuntas === 'Tuntas' ? 'Tuntas' : 'Belum Tuntas · Remedial') + '</span>' : '';
   o('solo').textContent = ev.level_solo; o('pred').textContent = ev.predikat_kktp; o('desc').textContent = ev.deskripsi_otomatis;
-  tr.classList.toggle('row-block', ev.blocked); tr.classList.toggle('row-over', /Override/.test(ev.status_tren)); tr.classList.toggle('row-warn', /\(Aman\)/.test(ev.status_tren));
+  tr.classList.toggle('row-block', ev.blocked); tr.classList.toggle('row-over', /Override/.test(ev.status_tren)); tr.classList.toggle('row-warn', perhatian || /\(Aman\)/.test(ev.status_tren));
 }
 function lgTogglePeserta(tr, non, ed) {
   var tg = tr.querySelector('.peserta-tg'); if (tg) { tg.textContent = non ? 'Non-Peserta' : 'Peserta Aktif'; tg.className = 'peserta-tg ' + (non ? 'off' : 'on'); tg.title = ed ? 'Klik untuk mengubah status peserta mapel pilihan' : ''; }
@@ -7337,6 +7446,64 @@ function lgCatatan(i) {
     (S.dirty ? simpanNilai(true) : Promise.resolve()).then(function () {
       return api('saveNilai', { plot_id: S.lg.plot.plot_id, rows: [{ nisn: r.nisn, catatan: String(v).trim() }] }, { msg: 'Menyimpan catatan…' });
     }).then(function (d) { S.lg = d; setDirty(false); toast('Catatan tersimpan.', 'ok'); legerGambar(q('view')); }).catch(function () { });
+  });
+}
+/* ===== Finalisasi SELURUH leger sekali klik (Waka: semua leger guru · Guru: semua leger miliknya) ===== */
+var FS_CATATAN = 'Nilai belum lengkap saat finalisasi (belum ada keterangan guru)';
+function finalisasiSemua() {
+  var jalan = function () {
+    api('daftarFinalisasiSemua', {}, { msg: 'Memeriksa seluruh leger…' }).then(function (d) {
+      if (!d.rows.length) { toast('Tidak ada leger Draft/Remedial — semua sudah difinalisasi.', 'ok'); return; }
+      var n = d.ringkas, semua = d.lingkup === 'semua';
+      var jb = { siap: '<span class="badge b-ok">Siap</span>', catatan: '<span class="badge b-unlock">Perlu catatan otomatis</span>', tidak: '<span class="badge b-block">Tidak dapat</span>' };
+      var body = '<div class="grid grid-cols-3 gap-2 mb-3">' +
+        '<div class="note" style="margin:0"><div class="text-[11.5px] muted">Siap difinalisasi</div><b class="mono text-[20px]">' + n.siap + '</b></div>' +
+        '<div class="note warn" style="margin:0"><div class="text-[11.5px] muted">Ada nilai kosong/0 tanpa catatan</div><b class="mono text-[20px]">' + n.catatan + '</b> <span class="text-[11.5px]">leger · ' + n.siswa_catatan + ' siswa</span></div>' +
+        '<div class="note ' + (n.tidak ? 'bad' : '') + '" style="margin:0"><div class="text-[11.5px] muted">Tidak dapat difinalisasi</div><b class="mono text-[20px]">' + n.tidak + '</b></div></div>' +
+        (n.catatan ? '<label class="cek" style="align-items:flex-start"><input type="checkbox" id="fs-auto" checked><span><b>Beri catatan otomatis</b> untuk ' + n.siswa_catatan + ' siswa yang nilainya kosong/0 dan belum diberi alasan, lalu ikut finalisasi:</span></label>' +
+          '<input class="inp sm mt-1 mb-3" id="fs-cat" maxlength="200" value="' + attr(FS_CATATAN) + '">' : '') +
+        (n.tidak ? '<div class="note bad mb-3" style="font-size:12.5px"><b>' + n.tidak + ' leger dilewati</b> karena syaratnya belum terpenuhi (mis. belum ada nilai sama sekali atau Judul Ajar/CP kosong). Leger kosong sengaja tidak difinalisasi agar rapor tidak terkunci tanpa nilai.</div>' : '') +
+        '<details' + (d.rows.length <= 12 ? ' open' : '') + '><summary class="cursor-pointer text-[13px] font-semibold mb-2">Rincian ' + d.rows.length + ' leger</summary><div class="tbl-wrap tanpa-batas" style="max-height:40vh"><table class="tbl" id="fs-tbl"><thead><tr><th>Mapel</th><th>Kelas</th>' + (semua ? '<th>Guru</th>' : '') + '<th class="c">Terisi</th><th>Keadaan</th></tr></thead><tbody>' +
+        d.rows.map(function (r) { return '<tr data-jenis="' + r.jenis + '"><td><b>' + esc(r.mapel) + '</b></td><td>' + esc(r.kelas) + '</td>' + (semua ? '<td class="text-[12px]">' + esc(r.guru) + '</td>' : '') + '<td class="c mono">' + r.terisi + '/' + r.total + '</td><td>' + jb[r.jenis] + (r.jenis === 'catatan' ? ' <span class="text-[11.5px] muted">' + r.tanpa_catatan + ' siswa</span>' : '') + (r.alasan.length ? '<div class="text-[11.5px]" style="color:var(--alert)">' + esc(r.alasan.join(' · ')) + '</div>' : '') + '</td></tr>'; }).join('') +
+        '</tbody></table></div></details>';
+      var hitung = function () { var a = q('fs-auto'); return n.siap + (a ? (a.checked ? n.catatan : 0) : n.catatan); };
+      modal({
+        title: semua ? 'Finalisasi seluruh leger guru' : 'Finalisasi seluruh leger saya', body: body, size: 'lebar',
+        actions: [{ label: 'Batal' }, {
+          label: ic('check-check') + 'Finalisasi <span id="fs-n">' + hitung() + '</span> leger sekarang', cls: 'emas', keep: true, onClick: function (root, close) {
+            var auto = q('fs-auto') && q('fs-auto').checked, cat = auto ? q('fs-cat').value.trim() : '';
+            if (auto && cat.length < 3) { q('fs-cat').classList.add('bad'); toast('Isi catatan otomatis (minimal 3 karakter).', 'bad'); return false; }
+            var ids = d.rows.filter(function (r) { return r.jenis === 'siap' || (auto && r.jenis === 'catatan'); }).map(function (r) { return r.plot_id; });
+            if (!ids.length) { toast('Belum ada leger yang dapat difinalisasi.', 'bad'); return false; }
+            close('ok'); fsProses(ids, cat, d);
+          }
+        }]
+      });
+      var a = q('fs-auto'); if (a) a.onchange = function () { q('fs-n').textContent = hitung(); q('fs-cat').disabled = !a.checked; };
+    }).catch(function () { });
+  };
+  if (S.dirty && S.view === 'leger') simpanNilai(true).then(jalan).catch(function () { }); else jalan();
+}
+function fsProses(ids, cat, d) {
+  var ukuran = 8, hasil = { ok: [], gagal: [], otomatis: 0 }, i = 0;
+  var langkah = function () {
+    if (i >= ids.length) return Promise.resolve();
+    var potong = ids.slice(i, i + ukuran);
+    return api('finalisasiSemua', { plot_ids: potong, catatan_umum: cat }, { msg: 'Memfinalisasi ' + Math.min(i + potong.length, ids.length) + '/' + ids.length + ' leger…' }).then(function (r) {
+      hasil.ok = hasil.ok.concat(r.ok); hasil.gagal = hasil.gagal.concat(r.gagal); hasil.otomatis += r.catatan_otomatis || 0; i += potong.length; return langkah();
+    });
+  };
+  langkah().catch(function (e) { hasil.putus = (e && e.message) || String(e); }).then(function () {
+    var dilewati = d.rows.filter(function (r) { return ids.indexOf(r.plot_id) < 0; });
+    var semua = d.lingkup === 'semua';
+    var body = '<div class="note ' + (hasil.gagal.length || hasil.putus ? 'warn' : '') + ' mb-3"><b>' + hasil.ok.length + ' leger berhasil difinalisasi</b> dan terkirim ke wali kelas' + (hasil.otomatis ? ' · ' + hasil.otomatis + ' siswa diberi catatan otomatis' : '') + '.' + (hasil.putus ? '<div style="color:var(--alert)">Proses terhenti: ' + esc(hasil.putus) + ' — klik tombol Finalisasi seluruh leger lagi untuk melanjutkan.</div>' : '') + '</div>' +
+      (hasil.gagal.length || dilewati.length ? '<div class="eyebrow mb-1">Belum difinalisasi (' + (hasil.gagal.length + dilewati.length) + ')</div><div class="tbl-wrap tanpa-batas" style="max-height:45vh"><table class="tbl" id="fs-hasil"><thead><tr><th>Mapel</th><th>Kelas</th>' + (semua ? '<th>Guru</th>' : '') + '<th>Alasan</th></tr></thead><tbody>' +
+        hasil.gagal.map(function (g) { return { mapel: g.mapel, kelas: g.kelas, guru: g.guru || '', alasan: g.alasan }; }).concat(dilewati.map(function (r) { return { mapel: r.mapel, kelas: r.kelas, guru: r.guru, alasan: r.jenis === 'catatan' ? r.tanpa_catatan + ' siswa nilai kosong/0 belum diberi catatan alasan (catatan otomatis tidak dipilih)' : r.alasan.join(' · ') }; }))
+          .map(function (g) { return '<tr><td><b>' + esc(g.mapel) + '</b></td><td>' + esc(g.kelas) + '</td>' + (semua ? '<td class="text-[12px]">' + esc(g.guru) + '</td>' : '') + '<td class="text-[12px]" style="color:var(--alert);white-space:pre-line">' + esc(g.alasan) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted">Semua leger sudah terkunci.</div>');
+    modal({ title: 'Hasil finalisasi seluruh leger', body: body, size: 'lebar', actions: [{ label: 'Tutup', cls: 'sea' }] });
+    if (hasil.ok.length) toast(hasil.ok.length + ' leger difinalisasi.', 'ok');
+    if (S.lg && hasil.ok.some(function (x) { return x.plot_id === (S.lg.plot && S.lg.plot.plot_id); })) setDirty(false);
+    try { renderView(); } catch (e) { }
   });
 }
 function ajukanRemedial() {
@@ -7717,21 +7884,25 @@ VIEWS['beranda-bk'] = {
 };
 
 /* =====================================================================
- * PRESTASI SISWA (maks. 3) — Wali Kelas (kelasnya) · Waka/Admin (semua kelas, impor Excel)
- * Format Excel: sheet PRESTASI · baris judul · header NO | NIS | NISN | NAMA | KELAS | PRESTASI 1 | KETERANGAN 1 | … | KETERANGAN 3
+ * PRESENSI (Sakit/Izin/Alpa — HANYA wali kelas, jumlah hari per semester) & PRESTASI SISWA (maks. 3)
+ * Wali Kelas: presensi + prestasi kelasnya (isi langsung / satu Excel kelas) · Waka/Admin: prestasi semua kelas (satu Excel), presensi hanya dipantau
+ * Format Excel: sheet PRESENSI_PRESTASI · baris judul · header NO | NIS | NISN | NAMA | KELAS | SAKIT | IZIN | ALPA | PRESTASI 1 | KETERANGAN 1 | … | KETERANGAN 3
+ * Sel kosong tidak mengubah data (file boleh berisi presensi saja atau prestasi saja). File lama tanpa kolom presensi tetap dapat dibaca.
  * ===================================================================== */
 var PRES_MAX = 3;
-function presSheet(X, rows, judul, sub) {
-  var ST = X._ST, sh = new X._Sheet();
-  sh.width([5, 13, 13, 32, 8, 34, 24, 34, 24, 34, 24]);
+function presSheet(X, rows, judul, sub, tanpaHadir) {
+  var ST = X._ST, sh = new X._Sheet(), o = tanpaHadir ? 5 : 8;
+  sh.width(tanpaHadir ? [5, 13, 13, 32, 8, 34, 24, 34, 24, 34, 24] : [5, 13, 13, 32, 8, 8, 8, 8, 34, 24, 34, 24, 34, 24]);
   sh.v(0, 1, judul, ST.title); sh.v(0, 2, sub, ST.sub);
-  sh.v(0, 3, 'Isi maksimal 3 prestasi per siswa. Contoh: Prestasi "Juara 1 OSN Matematika", Keterangan "Tingkat Kota Pekanbaru, Mei 2026". Baris tanpa prestasi tidak mengubah data.', ST.note);
-  var H = ['NO', 'NIS', 'NISN', 'NAMA', 'KELAS']; for (var i = 1; i <= PRES_MAX; i++) H.push('PRESTASI ' + i, 'KETERANGAN ' + i);
+  sh.v(0, 3, (tanpaHadir ? '' : 'SAKIT / IZIN / ALPA = jumlah hari selama semester (bilangan bulat ≥ 0, berapa saja). ') + 'Prestasi maks. 3 per siswa, mis. "Juara 1 OSN Matematika" · keterangan "Tingkat Kota Pekanbaru, Mei 2026". Sel KOSONG tidak mengubah data yang sudah ada.', ST.note);
+  var H = ['NO', 'NIS', 'NISN', 'NAMA', 'KELAS']; if (!tanpaHadir) H.push('SAKIT', 'IZIN', 'ALPA'); for (var i = 1; i <= PRES_MAX; i++) H.push('PRESTASI ' + i, 'KETERANGAN ' + i);
   H.forEach(function (h, c) { sh.v(c, 4, h, ST.head); });
+  var nv = function (v) { return v === '' || v === null || v === undefined ? '' : v; };
   rows.forEach(function (r, i) {
     var rr = 5 + i, ps = r.prestasi || [];
     sh.v(0, rr, i + 1, ST.n); sh.v(1, rr, String(r.nis || ''), ST.c); sh.v(2, rr, String(r.nisn), ST.c); sh.v(3, rr, r.nama_siswa, ST.t); sh.v(4, rr, r.kelas, ST.c);
-    for (var j = 0; j < PRES_MAX; j++) { var x = ps[j] || {}; sh.v(5 + j * 2, rr, x.nama || '', ST.inp); sh.v(6 + j * 2, rr, x.ket || '', ST.inp); }
+    if (!tanpaHadir) { sh.v(5, rr, nv(r.sakit), ST.inp); sh.v(6, rr, nv(r.izin), ST.inp); sh.v(7, rr, nv(r.alpa), ST.inp); }
+    for (var j = 0; j < PRES_MAX; j++) { var x = ps[j] || {}; sh.v(o + j * 2, rr, x.nama || '', ST.inp); sh.v(o + 1 + j * 2, rr, x.ket || '', ST.inp); }
   });
   return sh.done();
 }
@@ -7739,113 +7910,138 @@ function presSheet(X, rows, judul, sub) {
 function presBaca(aoa) {
   var hn = pbBarisNama(aoa); if (hn < 0) return null;
   var cP = []; for (var i = 1; i <= PRES_MAX; i++) cP.push([pbKolom(aoa, hn, hn, ['prestasi' + i]), pbKolom(aoa, hn, hn, ['keterangan' + i, 'ket' + i, 'tingkat' + i])]);
-  if (cP[0][0] < 0) return null;
+  var cH = { sakit: pbKolom(aoa, hn, hn, ['sakit']), izin: pbKolom(aoa, hn, hn, ['izin', 'ijin']), alpa: pbKolom(aoa, hn, hn, ['alpa', 'alpha', 'alfa', 'tanpaketerangan']) };
+  var adaHadir = cH.sakit >= 0 || cH.izin >= 0 || cH.alpa >= 0;
+  if (cP[0][0] < 0 && !adaHadir) return null;
   var cN = pbKolom(aoa, hn, hn, ['nama', 'namasiswa', 'namapesertadidik']), cS = pbKolom(aoa, hn, hn, ['nis']), cI = pbKolom(aoa, hn, hn, ['nisn']), cK = pbKolom(aoa, hn, hn, ['kelas']);
   if (cS === cI) cS = -1;
   var out = [];
   aoa.slice(hn + 1).forEach(function (row) {
     var nama = pbSel(row, cN); if (!nama) return;
     var ps = []; cP.forEach(function (c) { if (c[0] < 0) return; var n = pbSel(row, c[0]); if (n) ps.push({ nama: n, ket: pbSel(row, c[1]) }); });
-    out.push({ nisn: pbSel(row, cI), nis: pbSel(row, cS), nama: nama, kelas: pbSel(row, cK), prestasi: ps });
+    var x = { nisn: pbSel(row, cI), nis: pbSel(row, cS), nama: nama, kelas: pbSel(row, cK), prestasi: ps, hadir: 0 };
+    ['sakit', 'izin', 'alpa'].forEach(function (k) { if (cH[k] < 0) return; var v = pbSel(row, cH[k]); if (v !== '') { x[k] = v; x.hadir++; } });
+    out.push(x);
   });
   return out;
 }
 function presBacaFile(file) { return XL.bacaFile(file).then(function (wb) { var all = []; wb.SheetNames.forEach(function (nm) { var d = presBaca(XL.aoa(wb.Sheets[nm])); if (d) all = all.concat(d); }); return all; }); }
+/* angka presensi untuk form (kosong bila belum diisi) */
+function hdNum(v) { return v === '' || v === null || v === undefined || isNaN(+v) ? '' : +v; }
+function hdValid(v) { var t = String(v === null || v === undefined ? '' : v).trim(); return t === '' || /^\d+$/.test(t); }
 function presTeks(ps) { return (ps || []).map(function (x) { return esc(x.nama) + (x.ket ? ' <span class="muted">(' + esc(x.ket) + ')</span>' : ''); }).join('<br>'); }
 
 /* ----- Wali Kelas ----- */
 VIEWS['walas-prestasi'] = {
-  title: 'Prestasi Siswa', nav: 'Prestasi Siswa', icon: 'trophy', modes: ['walas'], kw: 'prestasi juara lomba',
+  title: 'Presensi & Prestasi Siswa', nav: 'Presensi & Prestasi', icon: 'trophy', modes: ['walas'], kw: 'prestasi juara lomba presensi kehadiran sakit izin alpa absen impor excel',
   render: function (el) {
     return muatKelas(kelasWalas()).then(function (d) {
-      S.pr = d.snap.rows.map(function (r) { var ps = ((r.rec || {}).prestasi || []).slice(0, PRES_MAX); while (ps.length < PRES_MAX) ps.push({ nama: '', ket: '' }); return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: d.snap.kelas, prestasi: ps }; });
+      S.pr = d.snap.rows.map(function (r) { var rc = r.rec || {}, ps = (rc.prestasi || []).slice(0, PRES_MAX); while (ps.length < PRES_MAX) ps.push({ nama: '', ket: '' }); return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: d.snap.kelas, prestasi: ps, sakit: hdNum(rc.sakit), izin: hdNum(rc.izin), alpa: hdNum(rc.alpa) }; });
       presGambar(el);
     });
   }
 };
 function presGambar(el) {
   var d = S.kd, ed = !!d.canEdit, n = S.pr.filter(function (r) { return r.prestasi.some(function (x) { return x.nama; }); }).length;
+  var nh = S.pr.filter(function (r) { return r.sakit !== '' && r.izin !== '' && r.alpa !== ''; }).length;
+  var celH = function (i, k, v) { return '<input class="inp sm mono c" style="width:62px;text-align:center" inputmode="numeric" data-pr="' + i + '" data-h="' + k + '" value="' + attr(v) + '" placeholder="0"' + (ed ? '' : ' disabled') + '>'; };
   var cel = function (i, j, f, v, ph) { return '<input class="inp sm" data-pr="' + i + '" data-j="' + j + '" data-f="' + f + '" value="' + attr(v) + '" maxlength="' + (f === 'nama' ? 120 : 200) + '" placeholder="' + ph + '"' + (ed ? '' : ' disabled') + ' style="min-width:' + (f === 'nama' ? 190 : 140) + 'px">'; };
-  el.innerHTML = heroHtml({ icon: 'trophy', eyebrow: 'Kelas ' + d.snap.kelas + ' · ' + d.snap.sem + ' ' + d.snap.ta, title: 'Prestasi Siswa', sub: 'Rekap prestasi siswa kelas binaan (maksimal 3 per siswa). Prestasi tampil di rapor halaman 2.',
-    gates: [{ l: 'Siswa berprestasi', v: n + '/' + S.pr.length }] }) + statusRaporBanner(d) +
+  el.innerHTML = heroHtml({ icon: 'trophy', eyebrow: 'Kelas ' + d.snap.kelas + ' · ' + d.snap.sem + ' ' + d.snap.ta, title: 'Presensi & Prestasi Siswa', sub: 'Presensi diisi oleh wali kelas: jumlah hari Sakit · Izin · Alpa tiap siswa selama semester. Prestasi maks. 3 per siswa. Isi langsung di tabel atau impor satu Excel kelas — otomatis tersebar ke setiap siswa. Keduanya tampil di rapor.',
+    gates: [{ l: 'Presensi lengkap', v: nh + '/' + S.pr.length, cls: nh < S.pr.length ? 'warn' : '' }, { l: 'Siswa berprestasi', v: n + '/' + S.pr.length }] }) + statusRaporBanner(d) +
     '<div class="card"><div class="flex gap-2 flex-wrap items-center">' + (ed ? '<button class="btn sea" onclick="presSimpan()">' + ic('save') + 'Simpan</button>' : '') +
     '<button class="btn ghost" onclick="presUnduhKelas()">' + ic('file-spreadsheet') + 'Unduh Excel / template kelas</button>' +
     (ed ? '<label class="btn ghost" style="cursor:pointer">' + ic('upload') + 'Impor Excel<input type="file" accept=".xlsx,.xls" hidden onchange="presImporKelas(this.files[0]);this.value=\'\'"></label>' : '') + '</div>' +
-    '<div class="tbl-wrap mt-3"><table class="tbl" id="pr-tbl"><thead><tr><th class="c">No</th><th class="sticky-col">Nama Siswa</th>' + [1, 2, 3].map(function (i) { return '<th>Prestasi ' + i + '</th><th>Keterangan ' + i + '</th>'; }).join('') + '</tr></thead><tbody>' +
-    S.pr.map(function (r, i) { return '<tr><td class="c mono">' + (i + 1) + '</td><td class="sticky-col" style="font-weight:600;min-width:190px">' + esc(r.nama_siswa) + '<div class="mono muted text-[10.5px]">NIS ' + esc(r.nis || '-') + '</div></td>' + r.prestasi.map(function (x, j) { return '<td>' + cel(i, j, 'nama', x.nama, 'mis. Juara 1 OSN') + '</td><td>' + cel(i, j, 'ket', x.ket, 'tingkat / tahun') + '</td>'; }).join('') + '</tr>'; }).join('') +
+    '<div class="tbl-wrap mt-3"><table class="tbl" id="pr-tbl"><thead><tr><th class="c">No</th><th class="sticky-col">Nama Siswa</th><th class="c">Sakit</th><th class="c">Izin</th><th class="c">Alpa</th>' + [1, 2, 3].map(function (i) { return '<th>Prestasi ' + i + '</th><th>Keterangan ' + i + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    S.pr.map(function (r, i) { return '<tr><td class="c mono">' + (i + 1) + '</td><td class="sticky-col" style="font-weight:600;min-width:190px">' + esc(r.nama_siswa) + '<div class="mono muted text-[10.5px]">NIS ' + esc(r.nis || '-') + '</div></td>' + ['sakit', 'izin', 'alpa'].map(function (k) { return '<td class="c">' + celH(i, k, r[k]) + '</td>'; }).join('') + r.prestasi.map(function (x, j) { return '<td>' + cel(i, j, 'nama', x.nama, 'mis. Juara 1 OSN') + '</td><td>' + cel(i, j, 'ket', x.ket, 'tingkat / tahun') + '</td>'; }).join('') + '</tr>'; }).join('') +
     '</tbody></table></div><div class="muted text-[11.5px] mt-2">Keterangan berisi tingkat/penyelenggara/waktu, mis. "Tingkat Provinsi Riau, 2026". Kosongkan nama prestasi untuk menghapus.</div></div>';
-  var tb = q('pr-tbl'); if (tb && ed) tb.addEventListener('input', function (e) { var t = e.target; if (!t.hasAttribute('data-pr')) return; S.pr[+t.getAttribute('data-pr')].prestasi[+t.getAttribute('data-j')][t.getAttribute('data-f')] = t.value; setDirty(true); });
+  var tb = q('pr-tbl'); if (tb && ed) tb.addEventListener('input', function (e) {
+    var t = e.target; if (!t.hasAttribute('data-pr')) return; var r = S.pr[+t.getAttribute('data-pr')];
+    if (t.hasAttribute('data-h')) { r[t.getAttribute('data-h')] = t.value.trim(); t.classList.toggle('bad', !hdValid(t.value)); }
+    else r.prestasi[+t.getAttribute('data-j')][t.getAttribute('data-f')] = t.value;
+    setDirty(true);
+  });
   ikonRefresh();
 }
 function presSimpan() {
-  api('savePrestasi', { kelas: S.kd.snap.kelas, rows: S.pr.map(function (r) { return { nisn: r.nisn, prestasi: r.prestasi.filter(function (x) { return String(x.nama || '').trim(); }) }; }) }, { msg: 'Menyimpan prestasi…' })
-    .then(function (d) { S.kd = d; setDirty(false); toast('Prestasi tersimpan.', 'ok'); renderView(); }).catch(function () { });
+  var salah = S.pr.filter(function (r) { return !hdValid(r.sakit) || !hdValid(r.izin) || !hdValid(r.alpa); });
+  if (salah.length) { toast('Presensi ' + salah[0].nama_siswa + (salah.length > 1 ? ' dan ' + (salah.length - 1) + ' siswa lain' : '') + ' tidak valid — isi bilangan bulat ≥ 0 (berapa saja).', 'bad'); return; }
+  api('savePrestasi', { kelas: S.kd.snap.kelas, rows: S.pr.map(function (r) { return { nisn: r.nisn, sakit: r.sakit, izin: r.izin, alpa: r.alpa, prestasi: r.prestasi.filter(function (x) { return String(x.nama || '').trim(); }) }; }) }, { msg: 'Menyimpan presensi & prestasi…' })
+    .then(function (d) { S.kd = d; setDirty(false); toast('Presensi & prestasi tersimpan.', 'ok'); renderView(); }).catch(function () { });
 }
 function presUnduhKelas() {
   var d = S.kd, X = XL, b = new X._Book(), sk = S.boot.config.sekolah;
-  b.add('PRESTASI', presSheet(X, S.pr.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, prestasi: r.prestasi.filter(function (x) { return x.nama; }) }; }), 'REKAP PRESTASI SISWA — KELAS ' + d.snap.kelas, String(sk.nama || '') + ' · Semester ' + d.snap.sem + ' ' + d.snap.ta));
-  X._simpan(b, 'Prestasi_' + namaBerkas(d.snap.kelas) + '_' + semTag(d.snap.ta, d.snap.sem) + '.xlsx', { kelas: d.snap.kelas, ta: d.snap.ta, sem: d.snap.sem });
+  b.add('PRESENSI_PRESTASI', presSheet(X, S.pr.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, sakit: r.sakit, izin: r.izin, alpa: r.alpa, prestasi: r.prestasi.filter(function (x) { return x.nama; }) }; }), 'PRESENSI & PRESTASI SISWA — KELAS ' + d.snap.kelas, String(sk.nama || '') + ' · Semester ' + d.snap.sem + ' ' + d.snap.ta));
+  X._simpan(b, 'Presensi_Prestasi_' + namaBerkas(d.snap.kelas) + '_' + semTag(d.snap.ta, d.snap.sem) + '.xlsx', { kelas: d.snap.kelas, ta: d.snap.ta, sem: d.snap.sem });
 }
 function presImporKelas(file) {
   if (!file) return;
   presBacaFile(file).then(function (all) {
-    if (!all.length) throw new Error('Format tidak dikenali. Gunakan template Prestasi (kolom NAMA, PRESTASI 1, KETERANGAN 1, …).');
-    var cocok = pbPencocok(S.pr.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas }; })), idx = {}, n = 0, gagal = [];
+    if (!all.length) throw new Error('Format tidak dikenali. Gunakan template Presensi & Prestasi (kolom NAMA, SAKIT, IZIN, ALPA, PRESTASI 1, KETERANGAN 1, …).');
+    var cocok = pbPencocok(S.pr.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas }; })), idx = {}, n = 0, nh = 0, np = 0, gagal = [], salah = [];
     S.pr.forEach(function (r, i) { idx[r.nisn] = i; });
     all.forEach(function (x) {
-      if (!x.prestasi.length) return;
+      if (!x.prestasi.length && !x.hadir) return;
       var s = cocok({ nisn: x.nisn, nis: x.nis, nama: x.nama, kelas: x.kelas || S.kd.snap.kelas }); if (!s) { gagal.push(x.nama); return; }
-      var ps = x.prestasi.slice(0, PRES_MAX); while (ps.length < PRES_MAX) ps.push({ nama: '', ket: '' });
-      S.pr[idx[s.nisn]].prestasi = ps; n++;
+      var r = S.pr[idx[s.nisn]], bad = ['sakit', 'izin', 'alpa'].filter(function (k) { return x[k] !== undefined && !hdValid(x[k]); });
+      if (bad.length) { salah.push(x.nama + ': ' + bad.map(function (k) { return k.toUpperCase() + ' "' + x[k] + '"'; }).join(', ')); return; }
+      if (x.hadir) { ['sakit', 'izin', 'alpa'].forEach(function (k) { if (x[k] !== undefined) r[k] = String(+x[k]); }); nh++; }
+      if (x.prestasi.length) { var ps = x.prestasi.slice(0, PRES_MAX); while (ps.length < PRES_MAX) ps.push({ nama: '', ket: '' }); r.prestasi = ps; np++; }
+      n++;
     });
     presGambar(q('view')); if (n) setDirty(true);
-    pbLaporImpor('Impor prestasi ' + S.kd.snap.kelas, '<div class="note ' + (n ? 'ok' : 'bad') + '"><b>' + n + ' siswa</b> terisi dari file. Periksa lalu tekan <b>Simpan</b>.</div>', gagal);
+    pbLaporImpor('Impor presensi & prestasi ' + S.kd.snap.kelas, '<div class="note ' + (n ? 'ok' : 'bad') + '"><b>' + n + ' siswa</b> terisi dari file (presensi ' + nh + ', prestasi ' + np + '). Periksa lalu tekan <b>Simpan</b>.</div>' + (salah.length ? '<div class="note bad mt-2"><b>' + salah.length + ' baris presensi tidak valid</b> (harus bilangan bulat ≥ 0):<br>' + salah.slice(0, 15).map(esc).join('<br>') + '</div>' : ''), gagal);
   }).catch(tampilError);
 }
 
 /* ----- Waka / Admin: semua kelas ----- */
 VIEWS.prestasi = {
-  title: 'Prestasi Siswa (Semua Kelas)', nav: 'Prestasi Siswa', icon: 'trophy', modes: ['waka'], kw: 'prestasi juara lomba impor template',
+  title: 'Prestasi Siswa (Semua Kelas)', nav: 'Prestasi Siswa', icon: 'trophy', modes: ['waka', 'admin'], kw: 'prestasi juara lomba impor template excel semua kelas pantau presensi sakit izin alpa',
   render: function (el, prm) {
     return api('getPrestasiSemua', {}, { silent: true }).then(function (d) {
       S.prs = d;
       var kelasAll = []; d.rows.forEach(function (r) { if (kelasAll.indexOf(r.kelas) < 0) kelasAll.push(r.kelas); });
       var f = prm.kelas || '', ada = d.rows.filter(function (r) { return r.prestasi.length; });
-      var tampil = ada.filter(function (r) { return !f || r.kelas === f; });
-      var perKelas = {}; ada.forEach(function (r) { perKelas[r.kelas] = (perKelas[r.kelas] || 0) + 1; });
-      el.innerHTML = heroHtml({ icon: 'trophy', eyebrow: d.period.ta + ' · ' + d.period.sem, title: 'Prestasi Siswa — Semua Kelas', sub: 'Unduh template (sudah berisi daftar siswa semua kelas & prestasi yang ada), isi maksimal 3 prestasi per siswa, lalu impor. Wali kelas juga dapat mengisi di menu Prestasi Siswa.',
-        gates: [{ l: 'Siswa berprestasi', v: ada.length + '/' + d.rows.length }, { l: 'Total prestasi', v: ada.reduce(function (a, r) { return a + r.prestasi.length; }, 0) }, { l: 'Kelas', v: kelasAll.length }] }) +
-        cardHtml('Template & impor', 'Satu file Excel untuk semua kelas (sheet PRESTASI). Siswa dicocokkan NISN → NIS → nama. Baris tanpa prestasi tidak mengubah data; prestasi pada file <b>menggantikan</b> prestasi siswa tersebut. Kelas yang rapornya sudah disahkan dilewati.',
+      var lengkapH = function (r) { return r.sakit !== '' && r.izin !== '' && r.alpa !== ''; };
+      var tampil = d.rows.filter(function (r) { return (!f || r.kelas === f) && (f || r.prestasi.length || lengkapH(r) && (+r.sakit + +r.izin + +r.alpa) > 0); });
+      var perKelas = {}, hKelas = {}; d.rows.forEach(function (r) { var k = r.kelas; hKelas[k] = hKelas[k] || [0, 0]; hKelas[k][1]++; if (lengkapH(r)) hKelas[k][0]++; if (r.prestasi.length) perKelas[k] = (perKelas[k] || 0) + 1; });
+      var nH = d.rows.filter(lengkapH).length;
+      el.innerHTML = heroHtml({ icon: 'trophy', eyebrow: d.period.ta + ' · ' + d.period.sem, title: 'Prestasi Siswa — Semua Kelas', sub: 'Satu Excel untuk semua kelas: unduh template (sudah berisi daftar siswa per kelas sesuai NIS), isi maksimal 3 prestasi per siswa, lalu impor — prestasi otomatis tersebar ke setiap siswa di file. Presensi (Sakit · Izin · Alpa) hanya diisi wali kelas; di sini hanya dipantau.',
+        gates: [{ l: 'Presensi lengkap', v: nH + '/' + d.rows.length, cls: nH < d.rows.length ? 'warn' : '' }, { l: 'Siswa berprestasi', v: ada.length + '/' + d.rows.length }, { l: 'Total prestasi', v: ada.reduce(function (a, r) { return a + r.prestasi.length; }, 0) }, { l: 'Kelas', v: kelasAll.length }] }) +
+        cardHtml('Template & impor prestasi (satu Excel)', 'Kolom: NO · NIS · NISN · NAMA · KELAS · PRESTASI 1–3 · KETERANGAN 1–3. Siswa dicocokkan NISN → NIS → nama. Baris tanpa prestasi tidak mengubah data; prestasi pada file <b>menggantikan</b> prestasi siswa tersebut. Kelas yang rapornya sudah disahkan dilewati. Kolom presensi (bila ada) <b>diabaikan</b> — presensi diisi wali kelas.',
           '<div class="flex gap-2 flex-wrap"><button class="btn ghost" onclick="presUnduhSemua(false)">' + ic('file-down') + 'Unduh template kosong</button><button class="btn ghost" onclick="presUnduhSemua(true)">' + ic('file-spreadsheet') + 'Unduh rekap / isian saat ini</button>' +
           '<label class="btn sea" style="cursor:pointer">' + ic('upload') + 'Impor Excel<input type="file" accept=".xlsx,.xls" hidden onchange="presImporSemua(this.files[0]);this.value=\'\'"></label></div>') +
-        cardHtml('Rekap prestasi', '', '<div class="flex gap-2 flex-wrap items-center mb-2"><select class="inp sm" style="width:auto" onchange="go(\'prestasi\',{kelas:this.value})"><option value="">Semua kelas</option>' + opsi(kelasAll.map(function (k) { return { v: k, l: k + ' (' + (perKelas[k] || 0) + ' siswa)' }; }), f) + '</select></div>' +
-          (tampil.length ? '<div class="tbl-wrap tanpa-batas"><table class="tbl"><thead><tr><th class="c">No</th><th>Kelas</th><th>Nama Siswa</th><th>Prestasi</th></tr></thead><tbody>' + tampil.map(function (r, i) { return '<tr><td class="c mono">' + (i + 1) + '</td><td>' + esc(r.kelas) + '</td><td style="font-weight:600">' + esc(r.nama_siswa) + '<div class="mono muted text-[10.5px]">NIS ' + esc(r.nis || '-') + '</div></td><td class="text-[12.5px]">' + presTeks(r.prestasi) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted text-[13px] py-2">Belum ada prestasi tercatat.</div>'));
+        cardHtml('Rekap prestasi & pantauan presensi', 'S = sakit · I = izin · A = alpa (jumlah hari, diisi wali kelas). Tanda – berarti wali kelas belum mengisi.', '<div class="flex gap-2 flex-wrap items-center mb-2"><select class="inp sm" style="width:auto" onchange="go(\'prestasi\',{kelas:this.value})"><option value="">Semua kelas</option>' + opsi(kelasAll.map(function (k) { var h = hKelas[k] || [0, 0]; return { v: k, l: k + ' · presensi ' + h[0] + '/' + h[1] + ' · prestasi ' + (perKelas[k] || 0) }; }), f) + '</select><span class="muted text-[12px]">' + (f ? 'Menampilkan seluruh siswa kelas ' + esc(f) + '.' : 'Menampilkan siswa yang punya ketidakhadiran atau prestasi.') + '</span></div>' +
+          (tampil.length ? '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="prs-tbl"><thead><tr><th class="c">No</th><th>Kelas</th><th>Nama Siswa</th><th class="c">S</th><th class="c">I</th><th class="c">A</th><th>Prestasi</th></tr></thead><tbody>' + tampil.map(function (r, i) { return '<tr><td class="c mono">' + (i + 1) + '</td><td>' + esc(r.kelas) + '</td><td style="font-weight:600">' + esc(r.nama_siswa) + '<div class="mono muted text-[10.5px]">NIS ' + esc(r.nis || '-') + '</div></td>' + ['sakit', 'izin', 'alpa'].map(function (k) { return '<td class="c mono">' + (r[k] === '' ? '<span style="color:var(--alert)">–</span>' : esc(r[k])) + '</td>'; }).join('') + '<td class="text-[12.5px]">' + (presTeks(r.prestasi) || '<span class="muted">–</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted text-[13px] py-2">' + (f ? 'Tidak ada siswa di kelas ini.' : 'Belum ada siswa dengan ketidakhadiran atau prestasi tercatat. Pilih kelas untuk melihat seluruh siswa.') + '</div>'));
     });
   }
 };
 function presUnduhSemua(isi) {
   var d = S.prs, X = XL, b = new X._Book(), sk = S.boot.config.sekolah;
-  b.add('PRESTASI', presSheet(X, d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, prestasi: isi ? r.prestasi : [] }; }), 'PRESTASI SISWA — SEMUA KELAS', String(sk.nama || '') + ' · Semester ' + d.period.sem + ' ' + d.period.ta));
+  b.add('PRESTASI', presSheet(X, d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, prestasi: isi ? r.prestasi : [] }; }), 'PRESTASI SISWA — SEMUA KELAS', String(sk.nama || '') + ' · Semester ' + d.period.sem + ' ' + d.period.ta, true));
+  if (isi) b.add('PANTAU_PRESENSI', presSheet(X, d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas, sakit: r.sakit, izin: r.izin, alpa: r.alpa, prestasi: [] }; }), 'PANTAUAN PRESENSI (DIISI WALI KELAS) — SEMUA KELAS', 'Hanya untuk dibaca · presensi diubah oleh wali kelas masing-masing'));
   X._simpan(b, (isi ? 'Rekap_Prestasi' : 'Template_Prestasi') + '_Semua_Kelas_' + semTag(d.period.ta, d.period.sem) + '.xlsx', { kategori: 'Rekap', ta: d.period.ta, sem: d.period.sem });
 }
 function presImporSemua(file) {
   if (!file) return;
-  presBacaFile(file).then(function (all) {
+  XL.bacaFile(file).then(function (wb) { var all = []; wb.SheetNames.forEach(function (nm) { if (/PANTAU/i.test(nm)) return; var d = presBaca(XL.aoa(wb.Sheets[nm])); if (d) all = all.concat(d); }); return all; }).then(function (all) {
     if (!all.length) throw new Error('Format tidak dikenali. Gunakan template Prestasi (kolom NAMA, PRESTASI 1, KETERANGAN 1, …).');
     var d = S.prs, cocok = pbPencocok(d.rows.map(function (r) { return { nisn: r.nisn, nis: r.nis, nama_siswa: r.nama_siswa, kelas: r.kelas }; }));
-    var items = [], gagal = [], dobel = {};
+    var items = [], gagal = [], dobel = {}, adaHadir = all.some(function (x) { return x.hadir; });
     all.forEach(function (x) {
       if (!x.prestasi.length) return;
       var s = cocok({ nisn: x.nisn, nis: x.nis, nama: x.nama, kelas: x.kelas }); if (!s) { gagal.push(x.nama + (x.kelas ? ' (' + x.kelas + ')' : '')); return; }
       if (dobel[s.nisn]) return; dobel[s.nisn] = 1;
-      items.push({ nisn: s.nisn, prestasi: x.prestasi.slice(0, PRES_MAX), _lebih: x.prestasi.length > PRES_MAX });
+      items.push({ nisn: s.nisn, nama: s.nama_siswa, kelas: s.kelas, prestasi: x.prestasi.slice(0, PRES_MAX), _lebih: x.prestasi.length > PRES_MAX });
     });
-    if (!items.length) { pbLaporImpor('Impor prestasi', '<div class="note bad">Tidak ada baris berisi prestasi yang cocok dengan siswa.</div>', gagal); return; }
-    var lebih = items.filter(function (x) { return x._lebih; }).length;
-    return konfirmasi('Impor prestasi ' + items.length + ' siswa?', '<b>' + items.length + ' siswa</b> akan diperbarui (' + items.reduce(function (a, x) { return a + x.prestasi.length; }, 0) + ' prestasi).' + (lebih ? '<br>' + lebih + ' siswa memiliki lebih dari 3 prestasi di file — hanya 3 pertama yang disimpan.' : '') + (gagal.length ? '<br><span style="color:var(--alert)">' + gagal.length + ' baris tidak cocok dengan siswa mana pun (dilewati).</span>' : ''), 'Simpan', 'sea').then(function (ok) {
+    var catHadir = adaHadir ? '<div class="note mt-2" style="font-size:12.5px">Kolom SAKIT/IZIN/ALPA di file <b>diabaikan</b> — presensi hanya diisi wali kelas.</div>' : '';
+    if (!items.length) { pbLaporImpor('Impor prestasi', '<div class="note bad">Tidak ada baris berisi prestasi yang cocok dengan siswa.</div>' + catHadir, gagal); return; }
+    var lebih = items.filter(function (x) { return x._lebih; }).length, kls = {}; items.forEach(function (x) { kls[x.kelas] = 1; });
+    return konfirmasi('Impor prestasi ' + items.length + ' siswa?', '<b>' + items.length + ' siswa</b> dari <b>' + Object.keys(kls).length + ' kelas</b> akan diperbarui (' + items.reduce(function (a, x) { return a + x.prestasi.length; }, 0) + ' prestasi, menggantikan prestasi lama siswa tersebut).' + (lebih ? '<br>' + lebih + ' siswa memiliki lebih dari 3 prestasi di file — hanya 3 pertama yang disimpan.' : '') + (gagal.length ? '<br><span style="color:var(--alert)">' + gagal.length + ' baris tidak cocok dengan siswa aktif.</span>' : '') + (adaHadir ? '<br><span class="muted">Kolom presensi di file diabaikan (presensi diisi wali kelas).</span>' : ''), 'Impor sekarang').then(function (ok) {
       if (!ok) return;
-      return api('savePrestasiMassal', { items: items.map(function (x) { return { nisn: x.nisn, prestasi: x.prestasi }; }) }, { msg: 'Menyimpan prestasi…' }).then(function (r) {
-        toast(r.disimpan + ' siswa diperbarui' + (r.lewat.length ? ', ' + r.lewat.length + ' dilewati (kelas sudah disahkan / siswa tidak aktif)' : '') + '.', r.lewat.length ? 'info' : 'ok'); renderView();
+      return api('savePrestasiMassal', { items: items.map(function (x) { return { nisn: x.nisn, nama: x.nama, prestasi: x.prestasi }; }) }, { msg: 'Menyimpan prestasi…' }).then(function (r) {
+        renderView();
+        pbLaporImpor('Hasil impor prestasi', '<div class="note ' + (r.lewat.length ? 'warn' : 'ok') + '"><b>' + r.disimpan + ' siswa diperbarui</b> (' + Object.keys(kls).length + ' kelas).</div>' +
+          (r.lewat.length ? '<div class="note bad mt-2"><b>' + r.lewat.length + ' siswa dilewati:</b><br>' + r.lewat.slice(0, 20).map(function (l) { return esc((l.nama || l.nisn) + (l.kelas ? ' (' + l.kelas + ')' : '') + ' — ' + l.alasan); }).join('<br>') + '</div>' : '') + catHadir, gagal);
       });
     });
   }).catch(function (e) { if (e && !e.server) tampilError(e); });
@@ -8644,7 +8840,8 @@ VIEWS.pengaturan = {
     el.innerHTML = heroHtml({ icon: 'settings', eyebrow: 'Konfigurasi terkunci Waka Kurikulum', title: 'Pengaturan, KKTP & Periode', sub: 'Setiap perubahan tercatat di Audit Log. Nilai draft guru dihitung ulang otomatis.' }) +
       kartuPeriodeHtml() +
       cardHtml('KKTP bertingkat & interval Taksonomi SOLO', 'Batas bawah tiap level. Multistruktural (Cukup/Tuntas Minimal) selalu = KKTP.', '<div class="tbl-wrap tanpa-batas"><table class="tbl"><thead><tr><th>Jenjang</th><th class="c">KKTP</th><th class="c">Unistruktural ≥</th><th class="c">Multistruktural ≥</th><th class="c">Relasional ≥</th><th class="c">Abstrak Diperluas ≥</th><th>Interval hasil</th></tr></thead><tbody>' + ['X', 'XI', 'XII'].map(soloRow).join('') + '</tbody></table></div>' +
-        '<div class="grid sm:grid-cols-3 gap-3 mt-3"><div class="f"><label>Maks. karakter komentar rapor</label><input class="inp" id="cf-mk" value="' + c.max_karakter_komen + '"></div><div class="f"><label>Maks. karakter catatan wali kelas</label><input class="inp" id="cf-mw" value="' + c.max_catatan_walas + '"></div><div class="f"><label>Toleransi turun maks. (poin)</label><input class="inp" id="cf-bt" value="' + c.batas_turun + '"><div class="hint">Toleransi penurunan (bawaan 2). Turun 1–2 poin masih aman; diblokir jika Nilai Akhir ≤ Nilai Sem. Sebelumnya − (toleransi + 1).</div></div></div>' +
+        '<div class="grid sm:grid-cols-3 gap-3 mt-3"><div class="f"><label>Maks. karakter komentar rapor</label><input class="inp" id="cf-mk" value="' + c.max_karakter_komen + '"></div><div class="f"><label>Maks. karakter catatan wali kelas</label><input class="inp" id="cf-mw" value="' + c.max_catatan_walas + '"></div><div class="f"><label>Toleransi turun maks. (poin)</label><input class="inp" id="cf-bt" value="' + c.batas_turun + '"><div class="hint">Toleransi penurunan (bawaan 2). Turun 1–2 poin masih aman; turun ≥ (toleransi + 1) diberi tanda <b>Perlu Perhatian</b>.</div></div></div>' +
+        '<label class="cek mt-3" style="align-items:flex-start"><input type="checkbox" id="cf-kt"' + (U.kunciTren(c) ? ' checked' : '') + '><span><b>Kunci finalisasi bila nilai turun ≥ (toleransi + 1) poin</b><div class="hint" style="margin:2px 0 0">Bawaan <b>mati</b>: guru tetap dapat memfinalisasi walau R-PTS / R-PAT belum diisi — tidak perlu menunggu remedial atau persetujuan Waka. Bila dinyalakan, siswa tersebut <i>Diblokir</i> sampai diremedial atau disetujui Waka (mode lama).</div></span></label>' +
         '<details class="mt-2"><summary class="cursor-pointer text-[13px]" style="color:var(--sea);font-weight:700">Pola kalimat deskripsi SOLO (wajib memuat [Judul Ajar]; dipakai bila pola deskripsi = 5 pola SOLO)</summary><div class="mt-2">' + RaporCore.LEVELS.map(function (l) { return '<div class="f"><label>' + l + ' — ' + RaporCore.PREDIKAT[l] + '</label><input class="inp" data-tpl="' + l + '" value="' + attr(c.templates[l]) + '"></div>'; }).join('') + '</div></details>' +
         '<div class="mt-3"><button class="btn sea" onclick="simpanKonfig()">' + ic('save') + 'Simpan KKTP, SOLO & Batas</button></div>') +
       kartuMetodeHtml(c) + kartuPembinaanHtml() +
@@ -8745,7 +8942,7 @@ function soloPreview() {
 function kumpulKonfig() {
   var o = { kktp: {}, solo: {}, templates: {} };
   ['X', 'XI', 'XII'].forEach(function (j) { o.kktp[j] = q('kk-' + j).value; o.solo[j] = { uni: q('su-' + j).value, rel: q('sr-' + j).value, abs: q('sa-' + j).value }; });
-  o.max_karakter_komen = q('cf-mk').value; o.max_catatan_walas = q('cf-mw').value; o.batas_turun = q('cf-bt').value;
+  o.max_karakter_komen = q('cf-mk').value; o.max_catatan_walas = q('cf-mw').value; o.batas_turun = q('cf-bt').value; if (q('cf-kt')) o.kunci_tren = q('cf-kt').checked;
   qa('[data-tpl]').forEach(function (i) { o.templates[i.getAttribute('data-tpl')] = i.value; });
   return o;
 }
@@ -8826,7 +9023,7 @@ function kkFinalHtml(d) {
   var kk = d.kktp || {};
   var body = L.length ? '<div class="flex gap-2 flex-wrap items-center mb-2"><select class="inp sm" style="width:auto" onchange="kkFilter(\'kf\',this.value)"><option value="">Semua kelas</option>' + opsi(kkKelasOpsi(L), '') + '</select>' +
     '<label class="cek"><input type="checkbox" onchange="kkPilihSemua(\'kf\',this.checked)"> Pilih semua yang siap</label><span class="flex-1"></span>' +
-    '<button class="btn emas sm" onclick="kkFinalisasi(kkTerpilih(\'kf\'))">' + ic('send') + 'Finalisasi terpilih</button></div>' +
+    '<button class="btn ghost sm" onclick="kkFinalisasi(kkTerpilih(\'kf\'))">' + ic('send') + 'Finalisasi terpilih</button><button class="btn emas sm" id="btn-final-semua" onclick="finalisasiSemua()">' + ic('check-check') + 'Finalisasi seluruh leger (' + L.length + ')</button></div>' +
     '<div class="tbl-wrap tanpa-batas"><table class="tbl" id="kf-tbl"><thead><tr><th class="c"></th><th>Mapel</th><th>Kelas</th><th>Guru</th><th class="c">Status</th><th class="c">Nilai lengkap</th><th class="c">Belum tuntas</th><th></th></tr></thead><tbody>' +
     L.map(function (x) {
       var ket = !x.total ? 'Belum ada siswa' : x.perlu_catatan ? x.perlu_catatan + ' siswa nilai kosong/0 tanpa catatan' : x.blocked ? x.blocked + ' siswa tren diblokir' : (x.bercatatan ? x.bercatatan + ' siswa kosong/0 bercatatan' : '');

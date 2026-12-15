@@ -223,6 +223,31 @@ html[data-tema="malam"] .nav-i:hover{background:rgba(255,255,255,.06)}
 .profil-t b{display:block;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .profil-t span{display:block;font-family:var(--mono);font-size:9.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sisi.mini{flex-basis:68px;width:68px}
+.sisi{transition:width .22s ease,flex-basis .22s ease}
+.merek-ikon.klik{cursor:pointer;transition:transform .15s,box-shadow .15s}.merek-ikon.klik:hover{transform:scale(1.06);box-shadow:0 0 0 3px rgba(46,127,109,.25)}
+.sisi.mini .merek{justify-content:center}
+.profil .avatar{cursor:pointer;transition:box-shadow .15s}.profil .avatar:hover{box-shadow:0 0 0 3px rgba(46,127,109,.3)}
+.akun-menu{position:fixed;z-index:80;min-width:250px;max-width:300px;background:var(--kartu,#fff);border:1px solid var(--line,#e2e8f0);border-radius:14px;box-shadow:0 18px 40px rgba(16,48,42,.22);padding:6px;animation:akunMuncul .14s ease}
+@keyframes akunMuncul{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.akun-menu .am-kepala{display:flex;gap:10px;align-items:center;padding:8px 8px 10px;border-bottom:1px solid var(--line,#e2e8f0);margin-bottom:4px}
+.akun-menu .am-kepala b{display:block;font-size:13px;line-height:1.25}.akun-menu .am-kepala span{display:block;font-size:11px;color:var(--mute)}
+.akun-menu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;font-size:13px;background:none;border:0;color:inherit;cursor:pointer}
+.akun-menu button:hover{background:rgba(46,127,109,.10)}.akun-menu button.on{font-weight:700;color:#2E7F6D}
+.akun-menu button svg{width:16px;height:16px;flex:none}.akun-menu .am-lbl{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);padding:6px 10px 2px}
+.akun-menu .am-garis{height:1px;background:var(--line,#e2e8f0);margin:4px 2px}.akun-menu button.bahaya{color:#b91c1c}
+/* Apresiasi selesai tugas */
+.apr{text-align:center;padding:4px 4px 0}
+.apr-ikon{width:64px;height:64px;margin:0 auto 10px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 30% 30%,#FDE68A,#D4A017);box-shadow:0 0 0 8px rgba(212,160,23,.15);animation:aprDenyut 1.6s ease-in-out infinite}
+.apr-ikon svg{width:32px;height:32px;color:#fff}
+@keyframes aprDenyut{0%,100%{box-shadow:0 0 0 8px rgba(212,160,23,.15)}50%{box-shadow:0 0 0 14px rgba(212,160,23,.06)}}
+.apr h3{font-size:19px;font-weight:800;margin:0 0 4px;color:#10302A}
+.apr .apr-tugas{font-size:13px;color:var(--mute);margin-bottom:12px}
+.apr .apr-ar{font-family:'Amiri','Scheherazade New','Traditional Arabic','Noto Naskh Arabic',serif;font-size:26px;line-height:1.9;color:#10302A;direction:rtl;margin:6px 0 2px}
+.apr .apr-lat{font-style:italic;font-size:13px;color:#2E7F6D;margin-bottom:2px}
+.apr .apr-arti{font-size:12.5px;color:var(--mute);margin-bottom:12px}
+.apr .apr-pesan{background:linear-gradient(135deg,rgba(46,127,109,.08),rgba(212,160,23,.10));border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6;color:#10302A}
+.apr-bintang{position:absolute;pointer-events:none;font-size:14px;animation:aprJatuh 1.8s ease-out forwards;opacity:0}
+@keyframes aprJatuh{0%{opacity:0;transform:translateY(-10px) scale(.6)}20%{opacity:1}100%{opacity:0;transform:translateY(90px) rotate(160deg) scale(1)}}
 .sisi.mini .merek-t,.sisi.mini .nav-i .n-t,.sisi.mini .nav-kel,.sisi.mini .profil-t,.sisi.mini .profil .ikon-btn,.sisi.mini .nav-i .n-b,.sisi.mini .sisi-mini-sembunyi{display:none}
 .sisi.mini .nav-i{justify-content:center;padding:9px 0}
 .sisi.mini .sisi-atas{flex-direction:column}
@@ -252,6 +277,8 @@ html[data-tema="malam"] .segmen button.on{background:var(--sea);color:#fff}
   body.sisi-buka .tirai{display:block}
   .tb-menu{display:inline-flex}
   .sisi.mini{width:240px;flex-basis:240px}
+  .sisi.mini .merek-t,.sisi.mini .nav-kel,.sisi.mini .profil-t{display:block}.sisi.mini .nav-i .n-t{display:inline}.sisi.mini .profil .ikon-btn{display:inline-flex}.sisi.mini .nav-i .n-b{display:inline-flex}
+  .sisi.mini .nav-i{justify-content:flex-start;padding:7px 10px}.sisi.mini .sisi-atas{flex-direction:row}.sisi.mini .profil{justify-content:flex-start;padding:8px}.sisi.mini .merek{justify-content:flex-start}
 }
 @media (max-width:760px){
   .utama{padding:0 12px 96px}
@@ -5084,9 +5111,10 @@ function gantiMode(m) {
   cekDirty().then(function (ok) { if (!ok) return; setDirty(false); S.mode = m; go(BERANDA[m], {}, { force: true }); renderTopbar(); renderSisiKaki(); });
 }
 function renderShell() {
+  akunMenuTutup();
   q('app').innerHTML =
     '<div class="shell"><aside class="sisi' + (localStorage.getItem('rapor_sisi_mini') === '1' ? ' mini' : '') + '" id="sisi">' +
-    '<div class="sisi-atas"><div class="merek"><div class="merek-ikon">' + LOGO_SVG + '</div><div class="merek-t"><b>Rapor Digital</b><span>' + esc(S.boot.config.sekolah.nama) + '</span></div></div>' +
+    '<div class="sisi-atas"><div class="merek"><div class="merek-ikon klik" id="merek-ikon" onclick="sisiLogoKlik()" title="Perlebar / perkecil menu">' + LOGO_SVG + '</div><div class="merek-t"><b>Rapor Digital</b><span>' + esc(S.boot.config.sekolah.nama) + '</span></div></div>' +
     '<button class="ikon-btn sisi-mini-sembunyi" title="Perkecil / perlebar menu" onclick="sisiMini()">' + ic('chevrons-left') + '</button></div>' +
     '<div class="nav" id="nav"></div><div class="sisi-kaki" id="sisi-kaki"></div></aside>' +
     '<div class="tirai" onclick="document.body.classList.remove(\'sisi-buka\')"></div>' +
@@ -5094,10 +5122,91 @@ function renderShell() {
     (GASBridge.mode() === 'local' && typeof RAPOR_API_URL !== 'undefined' && RAPOR_API_URL ? '<div class="note bad" style="margin:10px 18px 0;border-radius:12px"><b>Mode uji lokal.</b> Data yang diisi sekarang hanya tersimpan di browser ini, <b>tidak</b> di database sekolah. <button class="btn sm sea" onclick="kembaliKeServer()">Kembali ke server</button></div>' : '') +
     '<div class="isi" id="view"></div></div></div>';
   renderNav(); renderTopbar(); renderSisiKaki();
+  var lg0 = q('merek-ikon'); if (lg0) lg0.title = q('sisi').classList.contains('mini') ? 'Tampilkan menu lengkap' : 'Perkecil menu (hanya ikon)';
 }
-function sisiMini() {
-  var s = q('sisi'); s.classList.toggle('mini');
-  try { localStorage.setItem('rapor_sisi_mini', s.classList.contains('mini') ? '1' : '0'); } catch (e) { }
+function sisiMini(paksa) {
+  var s = q('sisi'); if (!s) return;
+  if (paksa === true || paksa === false) s.classList.toggle('mini', paksa); else s.classList.toggle('mini');
+  var mini = s.classList.contains('mini');
+  try { localStorage.setItem('rapor_sisi_mini', mini ? '1' : '0'); } catch (e) { }
+  var lg = q('merek-ikon'); if (lg) lg.title = mini ? 'Tampilkan menu lengkap' : 'Perkecil menu (hanya ikon)';
+  akunMenuTutup();
+}
+/* logo sekolah: saat menu hanya ikon → tampilkan lagi menu lengkap; di layar HP → tutup laci menu */
+function sisiLogoKlik() {
+  if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) { document.body.classList.remove('sisi-buka'); return; }
+  sisiMini();
+}
+/* =====================================================================
+ * APRESIASI — kalimat syukur & doa setelah menyelesaikan tugas rapor
+ * (finalisasi leger, finalisasi seluruh leger, pengajuan wali kelas, pengesahan, unduh/cetak rapor kelas)
+ * ===================================================================== */
+var APR_DOA = [
+  { ar: 'الْحَمْدُ لِلَّهِ الَّذِي بِنِعْمَتِهِ تَتِمُّ الصَّالِحَاتُ', lat: 'Alḥamdulillāhil-ladzī bi ni‘matihī tatimmuṣ-ṣāliḥāt', arti: 'Segala puji bagi Allah yang dengan nikmat-Nya segala kebaikan menjadi sempurna. (HR. Ibnu Majah)' },
+  { ar: 'فَإِذَا فَرَغْتَ فَانْصَبْ ۝ وَإِلَىٰ رَبِّكَ فَارْغَبْ', lat: 'Fa iżā faragta fanṣab, wa ilā rabbika fargab', arti: 'Maka apabila engkau telah selesai (dari suatu urusan), tetaplah bekerja keras (untuk urusan yang lain), dan hanya kepada Tuhanmulah engkau berharap. (QS. Al-Insyirah: 7–8)' },
+  { ar: 'رَبَّنَا تَقَبَّلْ مِنَّا إِنَّكَ أَنْتَ السَّمِيعُ الْعَلِيمُ', lat: 'Rabbanā taqabbal minnā innaka antas-samī‘ul-‘alīm', arti: 'Ya Tuhan kami, terimalah (amal) dari kami. Sungguh, Engkaulah Yang Maha Mendengar, Maha Mengetahui. (QS. Al-Baqarah: 127)' },
+  { ar: 'جَزَاكُمُ اللَّهُ خَيْرًا', lat: 'Jazākumullāhu khairan', arti: 'Semoga Allah membalas Ustadz/Ustadzah dengan kebaikan.' },
+  { ar: 'بَارَكَ اللَّهُ فِيكُمْ', lat: 'Bārakallāhu fīkum', arti: 'Semoga Allah melimpahkan keberkahan kepada Ustadz/Ustadzah.' },
+  { ar: 'رَبِّ زِدْنِي عِلْمًا', lat: 'Rabbi zidnī ‘ilmā', arti: 'Ya Tuhanku, tambahkanlah ilmu kepadaku. (QS. Ṭāhā: 114)' }
+];
+var APR_PESAN = [
+  'Semoga setiap nilai yang Ustadz/Ustadzah tuliskan menjadi saksi kebaikan dan amal jariyah yang terus mengalir.',
+  'Lelah hari ini insyaAllah menjadi lillāh. Semoga Allah memudahkan setiap urusan Ustadz/Ustadzah dan keluarga.',
+  'Terima kasih telah menunaikan amanah dengan sungguh-sungguh. Semoga Allah menjadikannya pemberat timbangan kebaikan.',
+  'Semoga ilmu dan bimbingan Ustadz/Ustadzah menjadi cahaya yang menerangi jalan para siswa, di dunia dan akhirat.',
+  'Satu amanah telah tuntas. Semoga Allah melapangkan waktu, menyehatkan badan, dan memberkahi ilmu Ustadz/Ustadzah.',
+  'Bārakallāhu fīkum! Semoga kerja keras ini menjadi ladang pahala dan sebab kemudahan bagi Ustadz/Ustadzah.',
+  'Semoga Allah membalas kesabaran Ustadz/Ustadzah mendidik generasi ini dengan kebaikan yang berlipat ganda.'
+];
+var APR_JENIS = {
+  leger: { judul: 'Alhamdulillah, leger sudah final!', ikon: 'circle-check-big' },
+  leger_semua: { judul: 'Alhamdulillah, leger telah terselesaikan!', ikon: 'check-check' },
+  ajukan: { judul: 'Alhamdulillah, rapor sudah diajukan!', ikon: 'send' },
+  sah: { judul: 'Alhamdulillah, rapor telah disahkan!', ikon: 'badge-check' },
+  rapor: { judul: 'Alhamdulillah, rapor siap dibagikan!', ikon: 'book-open-check' }
+};
+function aprAktif() { try { return localStorage.getItem('rapor_apresiasi') !== '0'; } catch (e) { return true; } }
+function aprSetel(on) { try { localStorage.setItem('rapor_apresiasi', on ? '1' : '0'); } catch (e) { } toast(on ? 'Kalimat apresiasi diaktifkan.' : 'Kalimat apresiasi dinonaktifkan. Aktifkan lagi lewat menu akun.', 'ok'); }
+var _aprAcak = { d: -1, p: -1 };
+function aprAmbil(list, k) { var i; do { i = Math.floor(Math.random() * list.length); } while (list.length > 1 && i === _aprAcak[k]); _aprAcak[k] = i; return list[i]; }
+function aprNamaPanggil() { var n = String((S.user && S.user.nama_lengkap) || '').split(',')[0].trim(); return n; }
+/* tampilkan apresiasi; tugas = kalimat ringkas apa yang baru diselesaikan */
+function aprTampil(jenis, tugas) {
+  if (!aprAktif()) return;
+  var J = APR_JENIS[jenis] || APR_JENIS.leger, d = aprAmbil(APR_DOA, 'd'), pesan = aprAmbil(APR_PESAN, 'p');
+  var bintang = ''; for (var i = 0; i < 14; i++) bintang += '<span class="apr-bintang" style="left:' + Math.round(Math.random() * 92 + 2) + '%;top:' + Math.round(Math.random() * 30) + 'px;animation-delay:' + (Math.random() * .9).toFixed(2) + 's">' + (i % 3 ? '✦' : '✨') + '</span>';
+  modal({
+    title: 'Apresiasi', size: '',
+    body: '<div class="apr" style="position:relative">' + bintang +
+      '<div class="apr-ikon">' + ic(J.ikon) + '</div><h3>' + esc(J.judul) + '</h3>' +
+      '<div class="apr-tugas">' + esc(tugas || '') + '</div>' +
+      '<div class="apr-ar" lang="ar">' + d.ar + '</div><div class="apr-lat">' + esc(d.lat) + '</div><div class="apr-arti">' + esc(d.arti) + '</div>' +
+      '<div class="apr-pesan">' + (/^Jazāk/.test(d.lat) ? 'Terima kasih' : 'Jazākumullāhu khairan') + ', Ustadz/Ustadzah' + (aprNamaPanggil() ? ' <b>' + esc(aprNamaPanggil()) + '</b>' : '') + '. ' + esc(pesan) + '</div></div>',
+    actions: [{ label: 'Jangan tampilkan lagi', cls: 'ghost', onClick: function () { aprSetel(false); } }, { label: 'Aamiin 🤲', cls: 'emas' }]
+  });
+}
+/* ---- menu akun (klik avatar / nama akun di kaki sidebar) ---- */
+function akunMenuTutup() { var m = q('akun-menu'); if (m) m.remove(); document.removeEventListener('mousedown', akunMenuLuar, true); document.removeEventListener('keydown', akunMenuEsc, true); }
+function akunMenuLuar(e) { var m = q('akun-menu'); if (m && !m.contains(e.target) && !e.target.closest('.profil')) akunMenuTutup(); }
+function akunMenuEsc(e) { if (e.key === 'Escape') akunMenuTutup(); }
+function akunMenu(ev) {
+  if (ev) ev.stopPropagation();
+  if (q('akun-menu')) { akunMenuTutup(); return; }
+  var mini = q('sisi') && q('sisi').classList.contains('mini'), apr = aprAktif();
+  var b = function (icon, label, aksi, cls) { return '<button class="' + (cls || '') + '" onclick="akunMenuTutup();' + aksi + '">' + ic(icon) + '<span>' + label + '</span></button>'; };
+  var h = '<div class="am-kepala"><div class="avatar">' + esc(inisial(S.user.nama_lengkap)) + '</div><div style="min-width:0"><b>' + esc(S.user.nama_lengkap) + '</b><span>' + esc(S.user.email_belajar_id || '') + '</span><span>' + esc(MODE_INFO[S.mode].label) + (S.mode === 'walas' ? ' · ' + esc(S.user.kelas_walas) : '') + '</span></div></div>';
+  if (S.modes.length > 1) h += '<div class="am-lbl">Pindah mode</div>' + S.modes.map(function (m) { return '<button class="' + (m === S.mode ? 'on' : '') + '" onclick="akunMenuTutup();gantiMode(\'' + m + '\')">' + ic(MODE_INFO[m].icon) + '<span>' + esc(MODE_INFO[m].label) + (m === S.mode ? ' ✓' : '') + '</span></button>'; }).join('') + '<div class="am-garis"></div>';
+  if (S.user.role_utama !== 'admin_sistem') h += b('id-card', 'Peran &amp; tugas saya', 'dlgPeranSaya()');
+  h += b('key-round', 'Ganti password', 'dlgGantiPassword()');
+  h += b(mini ? 'panel-left-open' : 'panel-left-close', mini ? 'Tampilkan menu lengkap' : 'Perkecil menu (hanya ikon)', 'sisiMini()');
+  h += b(apr ? 'sparkles' : 'bell-off', 'Kalimat apresiasi: <b>' + (apr ? 'aktif' : 'nonaktif') + '</b>', 'aprSetel(' + (!apr) + ')');
+  h += '<div class="am-garis"></div>' + b('log-out', 'Keluar', 'keluar()', 'bahaya');
+  var m = document.createElement('div'); m.className = 'akun-menu'; m.id = 'akun-menu'; m.setAttribute('role', 'menu'); m.innerHTML = h; document.body.appendChild(m);
+  var av = document.querySelector('.profil .avatar'), r = av ? av.getBoundingClientRect() : { left: 12, top: window.innerHeight - 60, right: 60 };
+  var tinggi = m.offsetHeight, kiri = mini ? r.right + 10 : Math.max(8, r.left - 4), atas = mini ? Math.max(8, r.top + r.height - tinggi) : Math.max(8, r.top - tinggi - 10);
+  m.style.left = Math.min(kiri, window.innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = atas + 'px';
+  ikonRefresh();
+  setTimeout(function () { document.addEventListener('mousedown', akunMenuLuar, true); document.addEventListener('keydown', akunMenuEsc, true); }, 0);
 }
 function renderNav() {
   var el = q('nav'); if (!el) return;
@@ -5114,7 +5223,7 @@ function renderNav() {
 }
 function renderSisiKaki() {
   var el = q('sisi-kaki'); if (!el) return;
-  el.innerHTML = '<div class="profil"><div class="avatar">' + esc(inisial(S.user.nama_lengkap)) + '</div><div class="profil-t"><b title="' + attr(S.user.nama_lengkap) + '">' + esc(S.user.nama_lengkap) + '</b><span>' + esc(MODE_INFO[S.mode].label) + (S.mode === 'walas' ? ' · ' + esc(S.user.kelas_walas) : '') + '</span></div>' +
+  el.innerHTML = '<div class="profil"><div class="avatar" role="button" tabindex="0" title="Menu akun: ' + attr(S.user.nama_lengkap) + '" onclick="akunMenu(event)" onkeydown="if(event.key===\'Enter\')akunMenu(event)">' + esc(inisial(S.user.nama_lengkap)) + '</div><div class="profil-t" style="cursor:pointer" onclick="akunMenu(event)" title="Menu akun"><b title="' + attr(S.user.nama_lengkap) + '">' + esc(S.user.nama_lengkap) + '</b><span>' + esc(MODE_INFO[S.mode].label) + (S.mode === 'walas' ? ' · ' + esc(S.user.kelas_walas) : '') + '</span></div>' +
     (S.user.role_utama !== 'admin_sistem' ? '<button class="ikon-btn" title="Peran &amp; tugas saya (mapel, wali kelas, ekskul, BPI)" onclick="dlgPeranSaya()">' + ic('id-card') + '</button>' : '') +
     '<button class="ikon-btn" title="Ganti password" onclick="dlgGantiPassword()">' + ic('key-round') + '</button><button class="ikon-btn" title="Keluar" onclick="keluar()">' + ic('log-out') + '</button></div>';
   ikonRefresh();
@@ -7549,7 +7658,8 @@ function finalisasiNilai() {
         if (cat === null) return null;   // dibatalkan
         return api('submitNilai', { plot_id: S.lg.plot.plot_id, catatan: cat }, { msg: 'Mengunci leger…' });
       });
-    }).then(function (d) { if (!d) return; S.lg = d; setDirty(false); var nb = lgBermasalah().length; toast('Leger difinalisasi & terkirim ke Wali Kelas' + (bt ? ' (' + bt + ' siswa belum tuntas tercatat)' : '') + (nb ? ' · ' + nb + ' siswa dengan nilai kosong/0 beserta catatan alasan.' : '.'), 'ok'); legerGambar(q('view')); }).catch(function () { });
+    }).then(function (d) { if (!d) return; S.lg = d; setDirty(false); var nb = lgBermasalah().length; toast('Leger difinalisasi & terkirim ke Wali Kelas' + (bt ? ' (' + bt + ' siswa belum tuntas tercatat)' : '') + (nb ? ' · ' + nb + ' siswa dengan nilai kosong/0 beserta catatan alasan.' : '.'), 'ok'); legerGambar(q('view'));
+      aprTampil('leger', 'Leger ' + (d.plot.nama_mapel || '') + ' kelas ' + d.plot.kelas + ' telah final dan terkirim ke wali kelas.'); }).catch(function () { });
   });
 }
 /* siswa peserta yang nilainya kosong / 0 (dihitung server; dihitung ulang di browser bila ada perubahan) */
@@ -7667,7 +7777,7 @@ function fsProses(ids, cat, d) {
       (hasil.gagal.length || dilewati.length ? '<div class="eyebrow mb-1">Belum difinalisasi (' + (hasil.gagal.length + dilewati.length) + ')</div><div class="tbl-wrap tanpa-batas" style="max-height:45vh"><table class="tbl" id="fs-hasil"><thead><tr><th>Mapel</th><th>Kelas</th>' + (semua ? '<th>Guru</th>' : '') + '<th>Alasan</th></tr></thead><tbody>' +
         hasil.gagal.map(function (g) { return { mapel: g.mapel, kelas: g.kelas, guru: g.guru || '', alasan: g.alasan }; }).concat(dilewati.map(function (r) { return { mapel: r.mapel, kelas: r.kelas, guru: r.guru, alasan: r.jenis === 'catatan' ? r.tanpa_catatan + ' siswa nilai kosong/0 belum diberi catatan alasan (catatan otomatis tidak dipilih)' : r.alasan.join(' · ') }; }))
           .map(function (g) { return '<tr><td><b>' + esc(g.mapel) + '</b></td><td>' + esc(g.kelas) + '</td>' + (semua ? '<td class="text-[12px]">' + esc(g.guru) + '</td>' : '') + '<td class="text-[12px]" style="color:var(--alert);white-space:pre-line">' + esc(g.alasan) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="muted">Semua leger sudah terkunci.</div>');
-    modal({ title: 'Hasil finalisasi seluruh leger', body: body, size: 'lebar', actions: [{ label: 'Tutup', cls: 'sea' }] });
+    modal({ title: 'Hasil finalisasi seluruh leger', body: body, size: 'lebar', actions: [{ label: 'Tutup', cls: 'sea', onClick: function () { if (hasil.ok.length) setTimeout(function () { aprTampil('leger_semua', hasil.ok.length + ' leger berhasil difinalisasi' + (hasil.gagal.length || dilewati.length ? ' (' + (hasil.gagal.length + dilewati.length) + ' masih perlu dilengkapi)' : ' — semuanya tuntas') + '.'); }, 250); } }] });
     if (hasil.ok.length) toast(hasil.ok.length + ' leger difinalisasi.', 'ok');
     if (S.lg && hasil.ok.some(function (x) { return x.plot_id === (S.lg.plot && S.lg.plot.plot_id); })) setDirty(false);
     try { renderView(); } catch (e) { }
@@ -7961,7 +8071,7 @@ VIEWS['beranda-walas'] = {
 function ajukanPengesahan() {
   konfirmasi('Ajukan pengesahan kelas ' + kelasWalas() + '?', 'Leger akan dikunci (<b>Verified</b>) dan dikirim ke Kepala Sekolah. Anda masih bisa menarik pengajuan sebelum disahkan.', 'Ya, Ajukan', 'emas').then(function (ok) {
     if (!ok) return;
-    api('submitVerifikasi', { kelas: kelasWalas() }, { msg: 'Mengajukan…' }).then(function () { toast('Leger diajukan ke Kepala Sekolah.', 'ok'); renderView(); }).catch(function () { });
+    api('submitVerifikasi', { kelas: kelasWalas() }, { msg: 'Mengajukan…' }).then(function () { toast('Leger diajukan ke Kepala Sekolah.', 'ok'); renderView(); aprTampil('ajukan', 'Rapor kelas ' + kelasWalas() + ' telah diajukan ke Kepala Sekolah untuk disahkan.'); }).catch(function () { });
   });
 }
 function tarikPengajuan() {
@@ -8768,7 +8878,7 @@ function rpPratinjau() {
   ikonRefresh();
 }
 function rpNamaFile(st) { var sem = namaBerkas(S.rp.sem + '-' + S.rp.ta.replace('/', '-')); return st ? 'Rapor_' + namaBerkas(st.nama) + '_' + namaBerkas(S.rp.kelas) + '_' + sem + '_' + RAPOR.getPaper() + '.pdf' : 'Rapor_Kelas_' + namaBerkas(S.rp.kelas) + '_' + sem + '_' + RAPOR.getPaper() + '.pdf'; }
-function rpCetak() { RAPOR.cetak(RAPOR.html(S.rp, rpPilih())); }
+function rpCetak() { var sel = rpPilih(); RAPOR.cetak(RAPOR.html(S.rp, sel)); if (!sel) setTimeout(function () { aprTampil('rapor', 'Rapor kelas ' + S.rp.kelas + ' (' + S.rp.students.length + ' siswa) dikirim ke pencetak.'); }, 1200); }
 function rpPdf() {
   var sel = rpPilih(); var st = sel ? S.rp.students.filter(function (s) { return s.nisn === sel[0]; })[0] : null;
   var fn = rpNamaFile(st);
@@ -8778,6 +8888,7 @@ function rpPdf() {
   (arsip ? RAPOR.pdfDanBase64(S.rp, sel, fn, opt) : RAPOR.pdf(S.rp, sel, fn, opt)).then(function (b64) {
     loading(false);
     toast('PDF diunduh: ' + fn, 'ok');
+    if (!sel) setTimeout(function () { aprTampil('rapor', 'Rapor kelas ' + S.rp.kelas + ' (' + S.rp.students.length + ' siswa) telah diunduh dan siap dibagikan.'); }, 300);
     if (arsip && b64) arsipKeDrive(fn, b64, 'application/pdf', { kelas: S.rp.kelas, ta: S.rp.ta, sem: S.rp.sem });
   }).catch(function (e) { loading(false); tampilError(e); });
 }
@@ -9532,7 +9643,7 @@ function sahkan(list) {
   if (!list.length) { toast('Pilih minimal satu kelas berstatus Diajukan.', 'bad'); return; }
   konfirmasi('Sahkan rapor ' + list.length + ' kelas?', '<b>' + esc(list.join(', ')) + '</b><br><br>Rapor akan dikunci permanen, nilai semester dibekukan ke Leger Angkatan, dan QR Code + token verifikasi diterbitkan untuk setiap siswa.', 'Sahkan Sekarang', 'emas').then(function (ok) {
     if (!ok) return;
-    api('approveKelas', { kelas_list: list }, { msg: 'Mengesahkan & menerbitkan QR…' }).then(function (r) { toast('Disahkan: ' + r.approved.join(', '), 'ok'); if (r.errors.length) tampilError(new Error('Sebagian kelas tidak disahkan:\n• ' + r.errors.join('\n• '))); renderView(); }).catch(function () { });
+    api('approveKelas', { kelas_list: list }, { msg: 'Mengesahkan & menerbitkan QR…' }).then(function (r) { toast('Disahkan: ' + r.approved.join(', '), 'ok'); if (r.approved.length && !r.errors.length) setTimeout(function () { aprTampil('sah', 'Rapor kelas ' + r.approved.join(', ') + ' telah disahkan dan QR terbit.'); }, 400); if (r.errors.length) tampilError(new Error('Sebagian kelas tidak disahkan:\n• ' + r.errors.join('\n• '))); renderView(); }).catch(function () { });
   });
 }
 function batalSah(k) { tanyaTeks('Batalkan pengesahan ' + k + ' (darurat)', 'Alasan pembatalan (min. 10 karakter, tercatat di Audit Log)', { textarea: true, min: 10, ok: 'Batalkan Pengesahan', gaya: 'bahaya', info: '<div class="note bad">Token QR lama menjadi tidak berlaku. Status kembali ke "Diajukan" sehingga perbaikan dapat dilakukan, lalu disahkan ulang.</div>' }).then(function (v) { if (!v) return; api('revokeApproval', { kelas: k, alasan: v }).then(function () { toast('Pengesahan ' + k + ' dibatalkan.', 'ok'); renderView(); }).catch(function () { }); }); }
